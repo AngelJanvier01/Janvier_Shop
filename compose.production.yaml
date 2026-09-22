@@ -53,7 +53,6 @@ x-janvier-environment: &janvier_environment
   CUSTOMER_DOCUMENT_STORAGE_PATH: /var/lib/janvier/customer-documents
   SICODD_ADMIN_PASSWORD: ${SICODD_ADMIN_PASSWORD:-}
   SICODD_BASE_URL: ${SICODD_BASE_URL:-}
-  SICODD_PUBLIC_WAREHOUSES: ${SICODD_PUBLIC_WAREHOUSES:-}
   SICODD_USERNAME: ${SICODD_USERNAME:-}
   SMTP_APP_PASSWORD: ${SMTP_APP_PASSWORD:-}
   SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
@@ -191,7 +190,6 @@ services:
       PRODUCT_IMAGE_STORAGE_PATH: /var/lib/janvier/product-images
       SICODD_ADMIN_PASSWORD: ${SICODD_ADMIN_PASSWORD:-}
       SICODD_BASE_URL: ${SICODD_BASE_URL:-}
-      SICODD_PUBLIC_WAREHOUSES: ${SICODD_PUBLIC_WAREHOUSES:-}
       SICODD_USERNAME: ${SICODD_USERNAME:-}
     restart: unless-stopped
     mem_limit: 512m
