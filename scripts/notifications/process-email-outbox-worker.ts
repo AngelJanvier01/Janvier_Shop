@@ -7,6 +7,8 @@ import {
   dispatchPendingEmails,
   synchronizeProposalEventNotifications
 } from "../../lib/notifications/dispatch";
+import { synchronizeProductImageFailureNotifications } from "../../lib/product-images/failure-notifications";
+import { synchronizeSicoddImageCompletionNotifications } from "../../lib/sicodd/notifications";
 
 let stopping = false;
 process.once("SIGINT", () => {
@@ -20,10 +22,18 @@ try {
   do {
     try {
       const synchronized = await synchronizeProposalEventNotifications();
+      const imageFailures = await synchronizeProductImageFailureNotifications();
+      const sicodd = await synchronizeSicoddImageCompletionNotifications();
       const delivery = await dispatchPendingEmails();
-      if (synchronized.queued || delivery.failed || delivery.recovered || delivery.sent) {
+      const queued = synchronized.queued + imageFailures.queued + sicodd.queued;
+      if (queued || delivery.failed || delivery.recovered || delivery.sent) {
         console.info(
-          JSON.stringify({ component: "email-outbox-worker", ...delivery, ...synchronized })
+          JSON.stringify({
+            component: "email-outbox-worker",
+            ...delivery,
+            imageFailures: imageFailures.failedImages,
+            queued
+          })
         );
       }
     } catch (error) {
