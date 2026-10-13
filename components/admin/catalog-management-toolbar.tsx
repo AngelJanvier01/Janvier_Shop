@@ -7,8 +7,11 @@ import styles from "@/app/(admin)/admin/catalogo/page.module.css";
 
 type CatalogManagementToolbarProps = {
   brand: string;
+  brandOptions: string[];
   category: string;
+  categoryOptions: string[];
   images: string;
+  quality: string;
   perPage: number;
   query: string;
   resultCount: number;
@@ -21,6 +24,7 @@ type CatalogToolbarValues = {
   brand: string;
   category: string;
   images: string;
+  quality: string;
   perPage: string;
   query: string;
   sort: string;
@@ -35,6 +39,7 @@ function getUrl(pathname: string, values: CatalogToolbarValues) {
   if (values.category) params.set("category", values.category);
   if (values.status) params.set("status", values.status);
   if (values.images) params.set("images", values.images);
+  if (values.quality) params.set("quality", values.quality);
   if (values.stock) params.set("stock", values.stock);
   if (values.sort !== "recent") params.set("sort", values.sort);
   if (values.perPage !== "50") params.set("perPage", values.perPage);
@@ -44,8 +49,11 @@ function getUrl(pathname: string, values: CatalogToolbarValues) {
 
 export function CatalogManagementToolbar({
   brand,
+  brandOptions,
   category,
+  categoryOptions,
   images,
+  quality,
   perPage,
   query,
   resultCount,
@@ -59,6 +67,7 @@ export function CatalogManagementToolbar({
     brand,
     category,
     images,
+    quality,
     perPage: String(perPage),
     query,
     sort,
@@ -92,7 +101,7 @@ export function CatalogManagementToolbar({
   }
 
   function updateSelect(
-    field: Exclude<keyof CatalogToolbarValues, "brand" | "category" | "query">,
+    field: Exclude<keyof CatalogToolbarValues, "query">,
     value: string
   ) {
     const nextValues = { ...valuesRef.current, [field]: value };
@@ -103,7 +112,7 @@ export function CatalogManagementToolbar({
     scheduleNavigation(nextValues, 220);
   }
 
-  function updateText(field: "brand" | "category" | "query", value: string) {
+  function updateText(field: "query", value: string) {
     setValues((current) => {
       const nextValues = { ...current, [field]: value };
       valuesRef.current = nextValues;
@@ -121,7 +130,7 @@ export function CatalogManagementToolbar({
     return cancelScheduledNavigation;
     // El texto usa espera; los selectores se agrupan en una espera breve.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [values.brand, values.category, values.query]);
+  }, [values.query]);
 
   useEffect(() => {
     return () => {
@@ -136,6 +145,7 @@ export function CatalogManagementToolbar({
       brand: "",
       category: "",
       images: "",
+      quality: "",
       perPage: "50",
       query: "",
       sort: "recent",
@@ -154,6 +164,7 @@ export function CatalogManagementToolbar({
     values.category ||
     values.status ||
     values.images ||
+    values.quality ||
     values.stock ||
     values.sort !== "recent" ||
     values.perPage !== "50"
@@ -172,21 +183,31 @@ export function CatalogManagementToolbar({
       </label>
       <label>
         <span>MARCA</span>
-        <input
-          onChange={(event) => updateText("brand", event.currentTarget.value)}
-          placeholder="Ej. ACTECK"
-          type="search"
+        <select
+          onChange={(event) => updateSelect("brand", event.currentTarget.value)}
           value={values.brand}
-        />
+        >
+          <option value="">Todas las marcas</option>
+          {brandOptions.map((option) => (
+            <option key={option} value={option}>
+              {option}
+            </option>
+          ))}
+        </select>
       </label>
       <label>
         <span>CATEGORÍA</span>
-        <input
-          onChange={(event) => updateText("category", event.currentTarget.value)}
-          placeholder="Ej. CÁMARAS"
-          type="search"
+        <select
+          onChange={(event) => updateSelect("category", event.currentTarget.value)}
           value={values.category}
-        />
+        >
+          <option value="">Todas las categorías</option>
+          {categoryOptions.map((option) => (
+            <option key={option} value={option}>
+              {option}
+            </option>
+          ))}
+        </select>
       </label>
       <label>
         <span>ESTADO</span>
@@ -207,9 +228,30 @@ export function CatalogManagementToolbar({
           value={values.images}
         >
           <option value="">Cualquier estado</option>
+          <option value="approved">Procesadas y aprobadas</option>
           <option value="ready">Listas para revisión</option>
           <option value="processing">En proceso</option>
           <option value="issues">Con incidencias</option>
+          <option value="without">Sin imágenes</option>
+        </select>
+      </label>
+      <label>
+        <span>CALIDAD DE FICHA</span>
+        <select onChange={(event) => updateSelect("quality", event.currentTarget.value)} value={values.quality}>
+          <option value="">Todas las fichas</option>
+          <option value="needs-review">Con faltantes por resolver</option>
+          <option value="reviewed">Excepciones aceptadas</option>
+          <option value="complete">Sin faltantes</option>
+          <option value="brand">Sin marca</option>
+          <option value="category">Sin clasificación</option>
+          <option value="description">Descripción breve</option>
+          <option value="specifications">Sin características</option>
+          <option value="source-image">Sin foto de origen</option>
+          <option value="image-queue">Foto sin procesar</option>
+          <option value="image-review">Foto por aprobar</option>
+          <option value="image-failed">Foto con incidencia</option>
+          <option value="price">Precio por revisar</option>
+          <option value="identity">Identidad inválida</option>
         </select>
       </label>
       <label>

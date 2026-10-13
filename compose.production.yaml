@@ -167,11 +167,11 @@ services:
       PRODUCT_IMAGE_STORAGE_PATH: /var/lib/janvier/product-images
       PRODUCT_IMAGE_WORKER_ENABLED: "true"
     restart: unless-stopped
-    mem_limit: 768m
+    mem_limit: 1g
     cpus: "1.0"
     read_only: true
     tmpfs:
-      - /tmp:rw,nosuid,nodev,noexec,size=128m
+      - /tmp:rw,nosuid,nodev,noexec,size=512m
     volumes:
       - janvier_product_images:/var/lib/janvier/product-images
 

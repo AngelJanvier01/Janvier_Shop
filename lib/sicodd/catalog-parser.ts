@@ -4,6 +4,7 @@ type AnchorLink = {
 };
 
 export type SicoddProductCandidate = {
+  brand: string | null;
   description: string | null;
   imageUrls: string[];
   name: string | null;
@@ -15,6 +16,109 @@ export type SicoddProductCandidate = {
   warrantyYears: number | null;
 };
 
+export const sicoddParserVersion = "2026-09-catalog-quality-v7";
+
+const genericProductNames = [
+  /^\d+\s+PRODUCTOS?$/i,
+  /^CAT[AÁ]LOGO$/i,
+  /^CARACTER[IÍ]STICAS(?:\s+PRINCIPALES)?$/i,
+  /^DESCARGAR\s+CSV$/i,
+  /^ESPECIFICACIONES?(?:\s+T[EÉ]CNICAS?)?$/i,
+  /^FAMILIAS?$/i,
+  /^FICHA\s+T[EÉ]CNICA$/i,
+  /^INCLUYE$/i,
+  /^INFORMACI[OÓ]N\s+ADICIONAL$/i,
+  /^INFORMACI[OÓ]N\s+T[EÉ]CNICA$/i,
+  /^PAR[AÁ]METROS\s+DEL\s+PRODUCTO:?$/i,
+  /^PRINCIPALES\s+CARACTER[IÍ]STICAS$/i,
+  /^PRODUCTOS?$/i,
+  /^RENDIMIENTO$/i,
+  /^VENTAJAS\s+PRINCIPALES$/i
+];
+
+const knownBrands = [
+  "ADATA",
+  "ACTECK",
+  "AMD",
+  "ANTEC",
+  "AOC",
+  "APC",
+  "APPLE",
+  "ASROCK",
+  "ASUS",
+  "BALAM RUSH",
+  "BENQ",
+  "BROTHER",
+  "CANON",
+  "CDP",
+  "CISCO",
+  "CORSAIR",
+  "COMPUCARE",
+  "DAHUA",
+  "DELL",
+  "EATON",
+  "EPSON",
+  "EZVIZ",
+  "GENIUS",
+  "GHIA",
+  "GIGABYTE",
+  "HIKVISION",
+  "HILOOK",
+  "HONEYWELL",
+  "HP",
+  "HPE",
+  "HUAWEI",
+  "HYPERX",
+  "IMOU",
+  "INTEL",
+  "INTELLINET",
+  "KASPERSKY",
+  "KINGSTON",
+  "KOBLENZ",
+  "LENOVO",
+  "LG",
+  "LINKSYS",
+  "LOGITECH",
+  "MANHATTAN",
+  "MERCUSYS",
+  "MIKROTIK",
+  "MODAMOB",
+  "MSI",
+  "NEXTEP",
+  "ORAIMO",
+  "PERFECT CHOICE",
+  "QNAP",
+  "RAZER",
+  "RUIJIE",
+  "SAMSUNG",
+  "SANDISK",
+  "SEAGATE",
+  "SAXXON",
+  "SILIMEX",
+  "SMARTBITT",
+  "STARTECH",
+  "STYLOS",
+  "SYNOLOGY",
+  "TARGUS",
+  "THERMALTAKE",
+  "TIGRE",
+  "TP-LINK",
+  "TRIPP LITE",
+  "UBIQUITI",
+  "UGREEN",
+  "VORAGO",
+  "WESTERN DIGITAL",
+  "XEROX",
+  "X-CASE",
+  "XCASE",
+  "XMEDIA",
+  "XIAOMI",
+  "XPG",
+  "XZEAL",
+  "ZEBRA",
+  "ZKTECO"
+].sort((left, right) => right.length - left.length);
+
 export type SicoddProductLink = {
   costWithTax: string | null;
   href: string;
@@ -22,6 +126,8 @@ export type SicoddProductLink = {
   marginMultiplier: string | null;
   priceWithTax: string | null;
   stockByLocation: Array<{ location: string; quantity: number | null }>;
+  supplierBrand?: string | null;
+  supplierPartNumber?: string | null;
   wholesaleTiers: Array<{ minimumQuantity: number; priceWithTax: string }>;
 };
 
@@ -34,6 +140,16 @@ export type SicoddCatalogFamily = {
   code: string;
   name: string;
   subcategories: SicoddCatalogSubcategory[];
+};
+
+export type SicoddCsvProduct = {
+  brand: string | null;
+  catalogKey: string;
+  costWithTax: string | null;
+  label: string;
+  partNumber: string | null;
+  stockTotal: number | null;
+  upc: string;
 };
 
 const ignoredAsset =
@@ -64,6 +180,49 @@ export function cleanSicoddText(value: string) {
   )
     .replace(/\s+/g, " ")
     .trim();
+}
+
+export function isValidSicoddProductName(value: string | null | undefined) {
+  const name = value?.trim() ?? "";
+  return name.length >= 3 && !genericProductNames.some((pattern) => pattern.test(name));
+}
+
+function normalizedBrand(value: string) {
+  return cleanSicoddText(value)
+    .replace(/\s+COMPATIBLE\s+CON\s+.+$/iu, "")
+    .replace(/[|;,].*$/u, "")
+    .trim()
+    .slice(0, 100)
+    .toLocaleUpperCase("es-MX");
+}
+
+export function inferSicoddBrand(
+  name: string | null | undefined,
+  specifications: Array<{ label: string; value: string }>
+) {
+  const explicit = specifications.find(({ label }) =>
+    /^(?:MARCA|FABRICANTE)$/iu.test(
+      label.trim()
+    )
+  );
+  if (explicit) {
+    const brand = normalizedBrand(explicit.value);
+    if (brand && brand.length >= 2) return brand;
+  }
+
+  const normalizedName = ` ${(name ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/gu, "")
+    .toLocaleUpperCase("es-MX")
+    .replace(/[^A-Z0-9]+/gu, " ")} `;
+  // For compatible consumables, the printer brand can appear later in the title.
+  if (normalizedName.includes(" TIGRE ")) return "TIGRE";
+  return (
+    knownBrands.find((brand) => {
+      const token = brand.replace(/[^A-Z0-9]+/gu, " ");
+      return normalizedName.includes(` ${token} `);
+    }) ?? null
+  );
 }
 
 function taxonomyLabel(value: string) {
@@ -185,6 +344,80 @@ function moneyValue(value: string | undefined) {
   return match?.[1]?.replace(/,/g, "") ?? null;
 }
 
+function parseCsvRows(csv: string) {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let quoted = false;
+
+  const finishField = () => {
+    row.push(field);
+    field = "";
+  };
+  const finishRow = () => {
+    finishField();
+    if (row.some((value) => value.trim())) rows.push(row);
+    row = [];
+  };
+
+  for (let index = 0; index < csv.length; index += 1) {
+    const character = csv[index];
+    if (quoted) {
+      if (character === '"' && csv[index + 1] === '"') {
+        field += '"';
+        index += 1;
+      } else if (character === '"') {
+        quoted = false;
+      } else {
+        field += character;
+      }
+      continue;
+    }
+    if (character === '"' && field.length === 0) {
+      quoted = true;
+    } else if (character === ",") {
+      finishField();
+    } else if (character === "\n") {
+      finishRow();
+    } else if (character !== "\r") {
+      field += character;
+    }
+  }
+  if (field.length || row.length) finishRow();
+  return rows;
+}
+
+/**
+ * The supplier UI caps many category views at 30 rows. Its CSV export is used
+ * only as a complete discovery index; every discovered UPC is then looked up
+ * in the HTML catalog so price, margin and per-warehouse stock remain verified.
+ */
+export function extractSicoddCsvProducts(csv: string): SicoddCsvProduct[] {
+  const products = new Map<string, SicoddCsvProduct>();
+  for (const fields of parseCsvRows(csv)) {
+    if (fields.length < 8) continue;
+    const catalogKey = cleanSicoddText(fields[1] ?? "").toUpperCase();
+    const upc = cleanSicoddText(fields[2] ?? "").toUpperCase();
+    const label = cleanSicoddText(fields[3] ?? "");
+    const rawBrand = cleanSicoddText(fields[4] ?? "");
+    const rawStock = cleanSicoddText(fields[5] ?? "");
+    const stockTotal = /^-?\d+$/u.test(rawStock) ? Number.parseInt(rawStock, 10) : null;
+    if (!catalogKey || !upc || !isValidSicoddProductName(label)) continue;
+    products.set(upc, {
+      brand: /^(?:GEN[EÉ]RICO|N\/?A|SIN\s+MARCA|VARIAS?)$/iu.test(rawBrand)
+        ? null
+        : rawBrand || null,
+      catalogKey,
+      costWithTax: cleanSicoddText(fields[7] ?? "").replace(/,/g, "") || null,
+      label,
+      partNumber: cleanSicoddText(fields[6] ?? "") || null,
+      stockTotal,
+      upc
+    });
+  }
+  return [...products.values()];
+}
+
 function configuredStockLocations(html: string) {
   const locations: string[] = [];
   for (const match of html.matchAll(/<td\b([^>]*)>/gi)) {
@@ -259,20 +492,21 @@ export function extractProductEntries(
     if (!productHint.test(`${anchor.href} ${anchor.label}`)) continue;
     if (!links.has(anchor.href)) links.set(anchor.href, anchor.label);
   }
-  const candidates = [...links.entries()].map(([href, label]) => ({
-    costWithTax: null,
-    href,
-    label,
-    marginMultiplier: null,
-    priceWithTax: null,
-    stockByLocation: [],
-    wholesaleTiers: []
-  }));
-  const detailPages = candidates.filter((candidate) =>
-    /\/admin\/producto\/ficha\//i.test(new URL(candidate.href).pathname)
-  );
-  if (!detailPages.length) return candidates;
-  return detailPages.map((candidate) => ({
+  const candidates = [...links.entries()]
+    .filter(([href]) => {
+      const url = new URL(href);
+      return /\/(?:ficha|detalle)(?:\/|$)/iu.test(url.pathname);
+    })
+    .map(([href, label]) => ({
+      costWithTax: null,
+      href,
+      label,
+      marginMultiplier: null,
+      priceWithTax: null,
+      stockByLocation: [],
+      wholesaleTiers: []
+    }));
+  return candidates.map((candidate) => ({
     ...candidate,
     ...(listingMetadata(html, candidate.href) ?? {})
   }));
@@ -304,7 +538,18 @@ function findInlineValue(text: string, label: string) {
   return match?.[1]?.trim() || null;
 }
 
-function extractSpecifications(html: string) {
+function productDetailHtml(html: string) {
+  const gallery = html.match(
+    /<ul\b[^>]*\bid\s*=\s*(?:"ficha_galeria"|'ficha_galeria')[^>]*>/i
+  );
+  if (gallery?.index === undefined) return html;
+  const row = enclosingTableRow(html, gallery.index);
+  if (!row) return html;
+  const cells = topLevelTableCells(row);
+  return cells[1] ?? html;
+}
+
+function extractTableSpecifications(html: string) {
   const entries: Array<{ label: string; value: string }> = [];
   for (const row of html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
     const cells = [...(row[1] ?? "").matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)]
@@ -317,6 +562,106 @@ function extractSpecifications(html: string) {
     if (label.length <= 180 && value.length <= 1000) entries.push({ label, value });
   }
   return entries.slice(0, 80);
+}
+
+type NarrativeBlock = {
+  kind: "heading" | "item" | "paragraph";
+  value: string;
+};
+
+function extractNarrativeBlocks(html: string) {
+  const blocks: NarrativeBlock[] = [];
+  const tags = /<(h[1-6]|p|li)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+  for (const match of html.matchAll(tags)) {
+    const value = cleanSicoddText(match[2] ?? "").slice(0, 1000);
+    if (!value) continue;
+    const tag = (match[1] ?? "").toLowerCase();
+    blocks.push({
+      kind: tag.startsWith("h") ? "heading" : tag === "li" ? "item" : "paragraph",
+      value
+    });
+  }
+  return blocks;
+}
+
+function narrativeSpecifications(blocks: NarrativeBlock[]) {
+  const entries: Array<{ label: string; value: string }> = [];
+  const seen = new Set<string>();
+  let section = "CARACTERÍSTICA";
+  let sequence = 0;
+
+  const append = (labelValue: string, detailValue: string) => {
+    const label = cleanSicoddText(labelValue).replace(/\s*:\s*$/u, "").slice(0, 180);
+    const value = cleanSicoddText(detailValue).slice(0, 1000);
+    if (!label || !value || label.toLocaleUpperCase("es-MX") === value.toLocaleUpperCase("es-MX")) {
+      return;
+    }
+    const key = `${label.toLocaleUpperCase("es-MX")}\u0000${value.toLocaleUpperCase("es-MX")}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    entries.push({ label, value });
+  };
+
+  for (const block of blocks) {
+    if (block.kind === "heading") {
+      section = block.value.replace(/\s+/g, " ").replace(/\s*:\s*$/u, "").slice(0, 120);
+      sequence = 0;
+      continue;
+    }
+
+    const inline = block.value.match(/^(.{2,180}?)\s*:\s*(.{1,1000})$/u);
+    if (inline) {
+      append(inline[1], inline[2]);
+      continue;
+    }
+
+    if (
+      block.kind === "paragraph" &&
+      block.value.length <= 80 &&
+      /^(?:CARACTER[IÍ]STICAS|ESPECIFICACIONES|INFORMACI[OÓ]N|INCLUYE|VENTAJAS)\b/iu.test(
+        block.value
+      )
+    ) {
+      section = block.value.replace(/\s*:\s*$/u, "").slice(0, 120);
+      sequence = 0;
+      continue;
+    }
+
+    sequence += 1;
+    append(`${section} ${sequence}`, block.value);
+  }
+
+  return entries;
+}
+
+function extractProductContent(html: string) {
+  const detailHtml = productDetailHtml(html);
+  const blocks = extractNarrativeBlocks(detailHtml);
+  const entries = [
+    ...extractTableSpecifications(detailHtml),
+    ...narrativeSpecifications(blocks)
+  ];
+  const specifications: Array<{ label: string; value: string }> = [];
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    const key = `${entry.label.toLocaleUpperCase("es-MX")}\u0000${entry.value.toLocaleUpperCase("es-MX")}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    specifications.push(entry);
+    if (specifications.length === 120) break;
+  }
+
+  const description = blocks
+    .filter((block) => block.kind !== "heading")
+    .map((block) => block.value)
+    .filter((value, index, values) => values.indexOf(value) === index)
+    .join(" · ")
+    .slice(0, 12_000);
+
+  return {
+    description: description || null,
+    specifications
+  };
 }
 
 function extractImageUrls(html: string, pageUrl: string) {
@@ -345,30 +690,34 @@ export function parseSicoddProductPage(
   pageUrl: string
 ): SicoddProductCandidate {
   const text = cleanSicoddText(html);
-  const partNumber =
-    text.match(/NO\s*PARTE\s*:\s*([A-Z0-9][A-Z0-9._/-]{0,159})/i)?.[1] ??
-    findInlineValue(text, "NO PARTE");
+  const partNumber = findInlineValue(text, "NO PARTE");
   const upc =
     text.match(/(?:UPC|SKU)\s*:\s*([A-Z0-9][A-Z0-9._/-]{0,159})/i)?.[1] ??
     findInlineValue(text, "UPC") ??
     findInlineValue(text, "SKU");
   const warranty = text.match(/GARANT[IÍ]A\s*:\s*(\d{1,3})/i);
-  const description =
+  const labeledDescription =
     findInlineValue(text, "DESCRIPCIÓN") ?? findInlineValue(text, "DESCRIPCION");
+  const content = extractProductContent(html);
+  const description = labeledDescription ?? content.description;
   const heading = firstTagText(html, ["h1", "h2", "h3"]);
-  const name = description ?? heading;
+  const name = [labeledDescription, heading].find(isValidSicoddProductName) ?? null;
+  const specifications = content.specifications;
 
   return {
+    brand: inferSicoddBrand(name, specifications),
     description: description?.slice(0, 12_000) ?? null,
     imageUrls: extractImageUrls(html, pageUrl),
     name: name?.slice(0, 500) ?? null,
     partNumber: partNumber?.slice(0, 160) ?? null,
-    sourceKey: partNumber?.slice(0, 160) ?? upc?.slice(0, 160) ?? null,
+    // A model family or shortened part number can be shared by many UPCs.
+    sourceKey: upc?.slice(0, 160) ?? null,
     sourcePayload: {
       capturedAt: new Date().toISOString(),
+      parserVersion: sicoddParserVersion,
       textPreview: text.slice(0, 5000)
     },
-    specifications: extractSpecifications(html),
+    specifications,
     upc: upc?.slice(0, 160) ?? null,
     warrantyYears: warranty ? Number.parseInt(warranty[1], 10) : null
   };

@@ -304,6 +304,15 @@ docker compose --env-file .env.production -f compose.production.yaml \
 ```
 
 Revisa categorías, subcategorías, existencias por sucursal, imágenes y borradores en Admin.
+En `/admin/catalogo`, el filtro **Calidad de ficha** separa datos incompletos, fotos
+pendientes y excepciones aceptadas. Abre **Completar / decidir** para corregir la ficha,
+dejar una nota de revisión o archivarla sin borrarla. Las correcciones manuales de
+nombre, marca, categoría, descripción, características, número de parte y garantía
+quedan protegidas de SICODD. Para devolver un campo al proveedor, marca su casilla
+**Campos protegidos de SICODD** en el editor y ejecuta un nuevo barrido; el SKU y UPC
+de una ficha vinculada nunca se cambian allí. Una excepción aceptada se reabre si el
+contenido del proveedor cambia, pero no por una variación de precio o existencias.
+
 Si la muestra es correcta, encola el barrido completo:
 
 ```bash
@@ -313,6 +322,13 @@ docker compose --env-file .env.production -f compose.production.yaml \
 docker compose --env-file .env.production -f compose.production.yaml \
   logs --follow sicodd-sync-worker image-worker
 ```
+
+Si una sincronización se ejecutó con `--skip-images`, repón únicamente las imágenes
+faltantes con `scripts/product-images/enqueue-missing.ts`. Primero ejecútalo sin argumentos
+para conocer `missing`; después repite con `--apply --expect=<missing>
+--track-run=<id-de-la-corrida>`. Los derivados ya existentes no cambian de estado.
+El worker de correo enviará un aviso de fin de lote, con PDF de claves nuevas, cuando
+ninguna imagen de ese lote siga pendiente, en proceso o en reintento.
 
 Salir de `logs --follow` con `Ctrl+C` no detiene los workers.
 

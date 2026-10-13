@@ -2,13 +2,18 @@ import { randomBytes } from "node:crypto";
 import { revalidateTag } from "next/cache";
 
 import { Prisma } from "@/app/generated/prisma/client";
+import { getProductSourceGallery } from "@/lib/commerce/catalog";
 import { commerceCatalogCacheTag } from "@/lib/commerce/catalog-facets";
 import { database } from "@/lib/database";
 import { enqueueProductImages, productImageSourceHash } from "@/lib/product-images/queue";
 import {
   extractProductEntries,
   extractSicoddCatalogTaxonomy,
+  extractSicoddCsvProducts,
+  inferSicoddBrand,
+  isValidSicoddProductName,
   parseSicoddProductPage,
+  sicoddParserVersion,
   type SicoddProductCandidate,
   type SicoddProductLink
 } from "@/lib/sicodd/catalog-parser";
@@ -64,6 +69,7 @@ type RequestedSync = {
 
 type ListingCommercialData = {
   basePriceWithTax: string | null;
+  marginMultiplier: string | null;
   stockByLocation: Array<{ location: string; quantity: number }>;
   stockTotal: number | null;
   supplierCostWithTax: string | null;
@@ -138,13 +144,52 @@ function listingData(link: SicoddProductLink): ListingCommercialData {
       (tier): tier is { minimumQuantity: number; priceWithTax: string } =>
         tier.priceWithTax !== null
     );
+  const basePriceWithTax = decimalText(link.priceWithTax);
+  const supplierCostWithTax = decimalText(link.costWithTax);
+  const marginMultiplier = decimalText(link.marginMultiplier);
+  const price = numericMoney(basePriceWithTax);
+  const cost = numericMoney(supplierCostWithTax);
+  const multiplier = numericMoney(marginMultiplier);
+  if (!price || price <= 0 || !cost || cost <= 0) {
+    throw new Error("SICODD no devolvió un precio y costo positivos para el artículo.");
+  }
+  if (price < cost) {
+    throw new Error("SICODD devolvió un precio menor que el costo del artículo.");
+  }
+  if (multiplier && multiplier > 0) {
+    const expectedPrice = cost * multiplier;
+    const tolerance = Math.max(0.02, price * 0.001);
+    if (Math.abs(price - expectedPrice) > tolerance) {
+      throw new Error(
+        `El precio de SICODD no coincide con costo × margen (${supplierCostWithTax} × ${marginMultiplier} ≠ ${basePriceWithTax}).`
+      );
+    }
+  }
   return {
-    basePriceWithTax: decimalText(link.priceWithTax),
+    basePriceWithTax,
+    marginMultiplier,
     stockByLocation,
     stockTotal: stockByLocation.length ? sicoddStockTotal(stockByLocation) : null,
-    supplierCostWithTax: decimalText(link.costWithTax),
+    supplierCostWithTax,
     volumePrices: validTiers
   };
+}
+
+function completeSupplierDescription(
+  name: string,
+  candidate: SicoddProductCandidate
+) {
+  const detail = uppercase(candidate.description);
+  if (detail && detail !== uppercase(name)) {
+    return `${uppercase(name)}. ${detail}`.slice(0, 12_000);
+  }
+  const technicalSummary = candidate.specifications
+    .slice(0, 16)
+    .map(({ label, value }) => `${uppercase(label)}: ${uppercase(value)}`)
+    .join(" · ");
+  return technicalSummary
+    ? `${uppercase(name)}. ${technicalSummary}`.slice(0, 12_000)
+    : uppercase(name).slice(0, 12_000);
 }
 
 function readScope(value: unknown): SicoddSyncScope {
@@ -192,6 +237,7 @@ function suppliedDetailsHash(
   return sicoddContentHash({
     catalogCode,
     candidate: {
+      brand: candidate.brand,
       description: candidate.description,
       name: candidate.name,
       partNumber: candidate.partNumber,
@@ -205,9 +251,8 @@ function suppliedDetailsHash(
 
 function sourceKeyFor(link: SicoddProductLink, candidate?: SicoddProductCandidate) {
   return (
-    candidate?.sourceKey ||
     candidate?.upc ||
-    candidate?.partNumber ||
+    candidate?.sourceKey ||
     new URL(link.href).pathname + new URL(link.href).search
   )
     .trim()
@@ -264,22 +309,32 @@ export async function queueSicoddSync(request: RequestedSync) {
 
 async function findProductForSupplier(
   pageUrl: string,
-  candidate: SicoddProductCandidate,
   sku: string
 ) {
-  const identity: Prisma.ProductWhereInput[] = [{ supplierSourceUrl: pageUrl }];
-  if (candidate.sourceKey) identity.push({ supplierSourceKey: candidate.sourceKey });
-  if (sku) identity.push({ sku });
-  return database.product.findFirst({
-    include: {
-      imageExclusions: { select: { sourceUrlHash: true } },
-      imageDerivatives: {
-        select: { sourceUrlHash: true },
-        where: { status: { in: ["PENDING", "PROCESSING", "RETRY", "READY", "APPROVED"] } }
-      }
-    },
-    where: { OR: identity }
+  const include = {
+    imageExclusions: { select: { sourceUrlHash: true } },
+    imageDerivatives: {
+      select: { sourceUrlHash: true }
+    }
+  } satisfies Prisma.ProductInclude;
+  const byUrl = await database.product.findFirst({
+    include,
+    where: { supplierSourceUrl: pageUrl }
   });
+  if (byUrl) {
+    if (byUrl.sku !== sku || (byUrl.upc && byUrl.upc !== sku)) {
+      throw new Error(`La ficha ${pageUrl} apunta a un producto con otra clave; requiere reparación de identidad.`);
+    }
+    return byUrl;
+  }
+  const bySku = await database.product.findUnique({
+    include,
+    where: { sku }
+  });
+  if (bySku?.supplierSourceUrl && bySku.supplierSourceUrl !== pageUrl) {
+    throw new Error(`La clave ${sku} ya pertenece a otra ficha SICODD.`);
+  }
+  return bySku;
 }
 
 async function writeProductRecord(
@@ -310,14 +365,61 @@ async function syncOneProduct(input: {
   settings: Awaited<ReturnType<typeof getOrCreateSicoddSettings>>;
   updatedById: string;
 }) {
+  const supplierName = isValidSicoddProductName(input.link.label)
+    ? input.link.label.trim()
+    : isValidSicoddProductName(input.candidate.name)
+      ? input.candidate.name!.trim()
+      : null;
+  if (!supplierName) {
+    throw new Error("La entrada de SICODD no contiene una identidad válida de producto.");
+  }
+  const candidate: SicoddProductCandidate = {
+    ...input.candidate,
+    brand:
+      input.candidate.brand ??
+      (input.link.supplierBrand
+        ? inferSicoddBrand(null, [
+            { label: "MARCA", value: input.link.supplierBrand }
+          ])
+        : null) ??
+      inferSicoddBrand(supplierName, input.candidate.specifications),
+    name: supplierName,
+    partNumber: input.candidate.partNumber ?? input.link.supplierPartNumber ?? null,
+    sourcePayload: {
+      ...input.candidate.sourcePayload,
+      parserVersion: sicoddParserVersion
+    }
+  };
+  const urlUpc = decodeURIComponent(
+    new URL(input.pageUrl).pathname.match(/\/admin\/producto\/ficha\/upc\/([^/]+)$/iu)?.[1] ?? ""
+  );
+  if (!urlUpc || (candidate.upc && candidate.upc !== urlUpc)) {
+    throw new Error("La ficha SICODD no coincide con el UPC de su enlace.");
+  }
+  candidate.upc = urlUpc;
+  candidate.sourceKey = urlUpc;
   const listing = listingData(input.link);
-  const externalKey = sourceKeyFor(input.link, input.candidate);
-  const sku = productSku(input.candidate, externalKey);
-  const detailsHash = suppliedDetailsHash(input.candidate, listing, input.catalogCode);
-  const specsHash = sicoddContentHash(input.candidate.specifications);
-  const freshImages = uniqueSupplierImageUrls(input.candidate.imageUrls);
+  const description = completeSupplierDescription(supplierName, candidate);
+  const externalKey = sourceKeyFor(input.link, candidate);
+  const sku = productSku(candidate, externalKey);
+  if (sku.startsWith("/ADMIN/") || !/\/admin\/producto\/ficha\//iu.test(input.pageUrl)) {
+    throw new Error("La entrada de SICODD no corresponde a una ficha de producto.");
+  }
+  const detailsHash = suppliedDetailsHash(candidate, listing, input.catalogCode);
+  const specsHash = sicoddContentHash(candidate.specifications);
+  const freshImages = uniqueSupplierImageUrls(candidate.imageUrls);
   const imagesHash = sicoddContentHash(freshImages);
-  const existing = await findProductForSupplier(input.pageUrl, input.candidate, sku);
+  const reviewFingerprint = sicoddContentHash({
+    brand: candidate.brand,
+    catalogCode: input.catalogCode,
+    description: candidate.description,
+    imagesHash,
+    name: candidate.name,
+    partNumber: candidate.partNumber,
+    specifications: candidate.specifications,
+    warrantyYears: candidate.warrantyYears
+  });
+  const existing = await findProductForSupplier(input.pageUrl, sku);
   const subcategory = input.catalogCode
     ? await database.sicoddCatalogSubcategory.findUnique({
         select: { id: true, name: true },
@@ -333,22 +435,36 @@ async function syncOneProduct(input: {
   const excludedHashes = new Set(
     existing?.imageExclusions.map((item) => item.sourceUrlHash)
   );
-  const activeImages = input.scope.updateImages
-    ? withoutExcludedSupplierImages(freshImages, excludedHashes)
-    : [];
+  const activeImages = withoutExcludedSupplierImages(freshImages, excludedHashes);
   const alreadyQueued = new Set(
     existing?.imageDerivatives.map((item) => item.sourceUrlHash)
   );
-  const newImageCount = activeImages.filter(
-    (sourceUrl) => !alreadyQueued.has(productImageSourceHash(sourceUrl))
-  ).length;
+  const newImageCount = input.scope.updateImages
+    ? activeImages.filter(
+        (sourceUrl) => !alreadyQueued.has(productImageSourceHash(sourceUrl))
+      ).length
+    : 0;
 
   if (existing) {
+    const manualFields = new Set(existing.manualCatalogFields);
+    const supplierDetailsChanged = existing.supplierDetailsHash !== detailsHash;
+    const supplierSpecsChanged = existing.supplierSpecificationsHash !== specsHash;
+    const supplierImagesChanged = existing.supplierImagesHash !== imagesHash;
+    const priorPayload = existing.supplierSourcePayload;
+    const priorReviewFingerprint = priorPayload && typeof priorPayload === "object" && !Array.isArray(priorPayload)
+      ? priorPayload.reviewFingerprint
+      : null;
     const data: Prisma.ProductUpdateInput = {
       supplierLastSeenAt: now,
       supplierLastSyncedAt: now,
       supplierSourceEtag: input.sourceEtag,
-      supplierSourceModifiedAt: input.sourceLastModified
+      supplierSourceModifiedAt: input.sourceLastModified,
+      supplierSourcePayload: {
+        ...candidate.sourcePayload,
+        catalogCode: input.catalogCode,
+        listing,
+        reviewFingerprint
+      }
     };
     if (
       input.scope.updatePrices &&
@@ -382,41 +498,45 @@ async function syncOneProduct(input: {
       data.stockUpdatedAt = listing.stockTotal === null ? null : now;
       fields.push("EXISTENCIAS");
     }
-    if (input.scope.updateDescriptions && existing.supplierDetailsHash !== detailsHash) {
-      const name = uppercase(input.candidate.name, input.link.label).slice(0, 500);
-      data.description = uppercase(input.candidate.description, name).slice(0, 12_000);
-      data.name = name || existing.name;
-      data.partNumber = input.candidate.partNumber;
-      data.upc = input.candidate.upc;
-      data.warrantyYears = input.candidate.warrantyYears;
+    if (input.scope.updateDescriptions && supplierDetailsChanged) {
+      const name = uppercase(candidate.name, input.link.label).slice(0, 500);
+      if (!manualFields.has("brand")) data.brand = candidate.brand ?? existing.brand;
+      if (!manualFields.has("description")) data.description =
+        candidate.description || candidate.specifications.length || existing.description.length <= name.length
+          ? description
+          : existing.description;
+      if (!manualFields.has("name")) data.name = name || existing.name;
+      if (!manualFields.has("partNumber")) data.partNumber = candidate.partNumber;
+      data.upc = candidate.upc;
+      if (!manualFields.has("warrantyYears")) data.warrantyYears = candidate.warrantyYears;
       data.supplierDetailsHash = detailsHash;
-      data.supplierSourceKey = input.candidate.sourceKey;
+      data.supplierSourceKey = candidate.sourceKey;
       data.supplierSourceUrl = input.pageUrl;
-      data.supplierSourcePayload = {
-        ...input.candidate.sourcePayload,
-        catalogCode: input.catalogCode,
-        listing
-      };
       fields.push("FICHA");
     }
     if (
       input.scope.updateSpecifications &&
-      existing.supplierSpecificationsHash !== specsHash
+      supplierSpecsChanged &&
+      (candidate.specifications.length > 0 || !Array.isArray(existing.specifications) || existing.specifications.length === 0)
     ) {
-      data.specifications = input.candidate.specifications;
+      if (!manualFields.has("specifications")) data.specifications = candidate.specifications;
       data.supplierSpecificationsHash = specsHash;
       fields.push("ESPECIFICACIONES");
     }
-    if (input.scope.updateImages && existing.supplierImagesHash !== imagesHash) {
+    if (supplierImagesChanged) {
       data.galleryUrls = activeImages;
       data.imageUrl = activeImages[0] ?? null;
       data.supplierImagesHash = imagesHash;
       fields.push("IMÁGENES");
     }
-    if (input.scope.updateCategories && subcategory) {
+    if (input.scope.updateCategories && subcategory && !manualFields.has("category")) {
       data.category = uppercase(subcategory.name).slice(0, 100);
       data.supplierSubcategory = { connect: { id: subcategory.id } };
       fields.push("CATEGORÍA");
+    }
+    if (priorReviewFingerprint !== reviewFingerprint) {
+      data.catalogReviewApproved = false;
+      data.catalogReviewedAt = null;
     }
 
     const product = await database.$transaction(async (transaction) => {
@@ -464,7 +584,7 @@ async function syncOneProduct(input: {
     };
   }
 
-  const name = uppercase(input.candidate.name, input.link.label).slice(0, 500);
+  const name = uppercase(candidate.name, input.link.label).slice(0, 500);
   const product = await database.$transaction(async (transaction) => {
     const created = await transaction.product.create({
       data: {
@@ -472,19 +592,19 @@ async function syncOneProduct(input: {
           ? numericMoney(listing.basePriceWithTax)
           : undefined,
         category: uppercase(subcategory?.name, "PRODUCTOS SICODD").slice(0, 100),
+        brand: candidate.brand,
         createdById: input.updatedById,
-        description: uppercase(input.candidate.description, name).slice(0, 12_000),
-        galleryUrls:
-          input.scope.updateImages && activeImages.length ? activeImages : undefined,
-        imageUrl: input.scope.updateImages ? (activeImages[0] ?? null) : null,
+        description,
+        galleryUrls: activeImages.length ? activeImages : undefined,
+        imageUrl: activeImages[0] ?? null,
         name: name || `PRODUCTO SICODD ${sku}`,
-        partNumber: input.candidate.partNumber,
+        partNumber: candidate.partNumber,
         sku,
         slug: productSlug(name || sku),
         specialOrder: listing.stockTotal === null || listing.stockTotal <= 0,
         specifications:
-          input.scope.updateSpecifications && input.candidate.specifications.length
-            ? input.candidate.specifications
+          input.scope.updateSpecifications && candidate.specifications.length
+            ? candidate.specifications
             : undefined,
         status: input.settings.importAsDraft ? "DRAFT" : "PUBLISHED",
         stockByLocation:
@@ -498,25 +618,26 @@ async function syncOneProduct(input: {
           ? numericMoney(listing.supplierCostWithTax)
           : undefined,
         supplierDetailsHash: detailsHash,
-        supplierImagesHash: input.scope.updateImages ? imagesHash : undefined,
+        supplierImagesHash: imagesHash,
         supplierLastSeenAt: now,
         supplierLastSyncedAt: now,
         supplierSourceEtag: input.sourceEtag,
         supplierSourceModifiedAt: input.sourceLastModified,
-        supplierSourceKey: input.candidate.sourceKey,
+        supplierSourceKey: candidate.sourceKey,
         supplierSourcePayload: {
-          ...input.candidate.sourcePayload,
+          ...candidate.sourcePayload,
           catalogCode: input.catalogCode,
-          listing
+          listing,
+          reviewFingerprint
         },
         supplierSourceUrl: input.pageUrl,
         supplierSpecificationsHash: input.scope.updateSpecifications
           ? specsHash
           : undefined,
         supplierSubcategoryId: subcategory?.id,
-        upc: input.candidate.upc,
+        upc: candidate.upc,
         volumePrices: listing.volumePrices.length ? listing.volumePrices : undefined,
-        warrantyYears: input.candidate.warrantyYears
+        warrantyYears: candidate.warrantyYears
       }
     });
     if (input.scope.updateImages && activeImages.length) {
@@ -534,8 +655,11 @@ async function syncOneProduct(input: {
     detailsHash,
     externalKey,
     imagesDetected: freshImages.length,
-    imagesQueued: activeImages.length,
-    imagesSkipped: Math.max(0, freshImages.length - activeImages.length),
+    imagesQueued: input.scope.updateImages ? activeImages.length : 0,
+    imagesSkipped: Math.max(
+      0,
+      freshImages.length - (input.scope.updateImages ? activeImages.length : 0)
+    ),
     nextCostWithTax: numericMoney(listing.supplierCostWithTax),
     nextPriceWithTax: numericMoney(listing.basePriceWithTax),
     nextStockTotal: listing.stockTotal,
@@ -547,8 +671,11 @@ async function syncOneProduct(input: {
   return {
     fields: ["NUEVO_PRODUCTO"],
     imagesDetected: freshImages.length,
-    imagesQueued: activeImages.length,
-    imagesSkipped: Math.max(0, freshImages.length - activeImages.length),
+    imagesQueued: input.scope.updateImages ? activeImages.length : 0,
+    imagesSkipped: Math.max(
+      0,
+      freshImages.length - (input.scope.updateImages ? activeImages.length : 0)
+    ),
     nextPrice: numericMoney(listing.basePriceWithTax),
     nextStock: listing.stockTotal,
     previousPrice: null,
@@ -564,6 +691,10 @@ async function syncNotModifiedSupplierPage(input: {
   scope: SicoddSyncScope;
 }) {
   const existing = await database.product.findUniqueOrThrow({
+    include: {
+      imageDerivatives: { select: { sourceUrlHash: true } },
+      imageExclusions: { select: { sourceUrlHash: true } }
+    },
     where: { id: input.productId }
   });
   const listing = listingData(input.link);
@@ -598,7 +729,7 @@ async function syncNotModifiedSupplierPage(input: {
     data.stockUpdatedAt = listing.stockTotal === null ? null : new Date();
     fields.push("EXISTENCIAS");
   }
-  if (input.scope.updateCategories && input.catalogCode) {
+  if (input.scope.updateCategories && input.catalogCode && !existing.manualCatalogFields.includes("category")) {
     const subcategory = await database.sicoddCatalogSubcategory.findUnique({
       select: { id: true, name: true },
       where: { code: input.catalogCode }
@@ -606,17 +737,33 @@ async function syncNotModifiedSupplierPage(input: {
     if (subcategory && existing.supplierSubcategoryId !== subcategory.id) {
       data.category = uppercase(subcategory.name).slice(0, 100);
       data.supplierSubcategory = { connect: { id: subcategory.id } };
+      data.catalogReviewApproved = false;
+      data.catalogReviewedAt = null;
       fields.push("CATEGORÍA");
     }
   }
-  await database.product.update({ data, where: { id: existing.id } });
+  const currentGallery = getProductSourceGallery(existing.imageUrl, existing.galleryUrls);
+  const existingHashes = new Set(existing.imageDerivatives.map((image) => image.sourceUrlHash));
+  const excludedHashes = new Set(existing.imageExclusions.map((image) => image.sourceUrlHash));
+  const imagesQueued = input.scope.updateImages
+    ? currentGallery.filter((url) => {
+        const hash = productImageSourceHash(url);
+        return !existingHashes.has(hash) && !excludedHashes.has(hash);
+      }).length
+    : 0;
+  await database.$transaction(async (transaction) => {
+    await transaction.product.update({ data, where: { id: existing.id } });
+    if (imagesQueued) {
+      await enqueueProductImages(transaction, existing.id, existing.imageUrl, existing.galleryUrls);
+    }
+  });
   const externalKey = sourceKeyFor(input.link);
   await writeProductRecord(input.runId, {
     changedFields: fields,
     externalKey,
-    imagesDetected: 0,
-    imagesQueued: 0,
-    imagesSkipped: 0,
+    imagesDetected: currentGallery.length,
+    imagesQueued,
+    imagesSkipped: currentGallery.length - imagesQueued,
     nextCostWithTax: numericMoney(listing.supplierCostWithTax),
     nextPriceWithTax: numericMoney(listing.basePriceWithTax),
     nextStockTotal: listing.stockTotal,
@@ -630,9 +777,9 @@ async function syncNotModifiedSupplierPage(input: {
   });
   return {
     fields,
-    imagesDetected: 0,
-    imagesQueued: 0,
-    imagesSkipped: 0,
+    imagesDetected: currentGallery.length,
+    imagesQueued,
+    imagesSkipped: currentGallery.length - imagesQueued,
     nextPrice: numericMoney(listing.basePriceWithTax),
     nextStock: listing.stockTotal,
     previousPrice: existing.basePriceWithTax ? Number(existing.basePriceWithTax) : null,
@@ -687,19 +834,131 @@ async function targetsForRun(
     string,
     { catalogCode: string | null; link: SicoddProductLink }
   >();
+  const isSellableProduct = (catalogCode: string | null, link: SicoddProductLink) =>
+    !["CUCU", "SRSR"].includes(catalogCode ?? "") &&
+    !/^(?:ENTREGAR\s+COMPUTADORA|FOTOCOPIA)$/iu.test(link.label.trim());
   const firstCode = new URL(initial.url).searchParams.get("clave")?.toUpperCase() ?? null;
   for (const link of extractProductEntries(initial.html, initial.url)) {
-    collected.set(link.href, { catalogCode: firstCode, link });
+    if (isSellableProduct(firstCode, link)) {
+      collected.set(link.href, { catalogCode: firstCode, link });
+    }
   }
-  for (const path of paths.slice(1)) {
+  for (const path of paths) {
+    const pathCode = new URL(path, initial.url).searchParams.get("clave")?.toUpperCase();
+    if (pathCode === firstCode) continue;
     const listing = await client.getHtml(path);
     const catalogCode =
       new URL(listing.url).searchParams.get("clave")?.toUpperCase() ?? null;
     for (const link of extractProductEntries(listing.html, listing.url)) {
+      if (!isSellableProduct(catalogCode, link)) continue;
       collected.set(link.href, { catalogCode, link });
       if (run.requestedLimit && collected.size >= run.requestedLimit) break;
     }
     if (run.requestedLimit && collected.size >= run.requestedLimit) break;
+  }
+
+  if (!run.requestedLimit || collected.size < run.requestedLimit) {
+    const csv = await client.getHtml("/admin/producto/list/format/csv");
+    const subcategoryCodes = families
+      .flatMap((family) => family.subcategories.map((subcategory) => subcategory.code))
+      .sort((left, right) => right.length - left.length);
+    for (const csvProduct of extractSicoddCsvProducts(csv.html)) {
+      const href = new URL(
+        `/admin/producto/ficha/upc/${encodeURIComponent(csvProduct.upc)}`,
+        initial.url
+      ).toString();
+      const catalogCode =
+        subcategoryCodes.find((code) => csvProduct.catalogKey.startsWith(code)) ?? null;
+      const csvCost = numericMoney(decimalText(csvProduct.costWithTax));
+      const csvLinkData = {
+        supplierBrand: csvProduct.brand,
+        supplierPartNumber: csvProduct.partNumber
+      };
+      const known = collected.get(href);
+      if (known) {
+        collected.set(href, {
+          ...known,
+          link: { ...known.link, ...csvLinkData }
+        });
+        continue;
+      }
+      if (
+        !isSellableProduct(catalogCode, {
+          costWithTax: csvProduct.costWithTax,
+          href,
+          label: csvProduct.label,
+          marginMultiplier: null,
+          priceWithTax: null,
+          stockByLocation: [],
+          wholesaleTiers: []
+        }) ||
+        !csvCost ||
+        csvCost <= 0.01
+      ) {
+        continue;
+      }
+
+      const exactListing = await client.getHtml(
+        `/admin/producto?clave=${encodeURIComponent(csvProduct.upc)}`
+      );
+      const exact = extractProductEntries(exactListing.html, exactListing.url).find(
+        (link) => link.href === href
+      );
+      if (!exact) {
+        throw new Error(
+          `SICODD incluyó ${csvProduct.upc} en su CSV, pero no devolvió su renglón comercial individual.`
+        );
+      }
+      collected.set(href, {
+        catalogCode,
+        link: { ...exact, ...csvLinkData }
+      });
+      if (run.requestedLimit && collected.size >= run.requestedLimit) break;
+    }
+  }
+
+  if (!run.requestedLimit || collected.size < run.requestedLimit) {
+    const historicalProducts = await database.product.findMany({
+      select: {
+        brand: true,
+        name: true,
+        partNumber: true,
+        sku: true,
+        supplierSourcePayload: true,
+        supplierSourceUrl: true
+      },
+      where: {
+        status: { not: "ARCHIVED" },
+        supplierSourceUrl: { not: null }
+      }
+    });
+    for (const product of historicalProducts) {
+      if (!product.supplierSourceUrl || collected.has(product.supplierSourceUrl)) continue;
+      const payload =
+        product.supplierSourcePayload &&
+        typeof product.supplierSourcePayload === "object" &&
+        !Array.isArray(product.supplierSourcePayload)
+          ? (product.supplierSourcePayload as Record<string, unknown>)
+          : null;
+      const catalogCode =
+        typeof payload?.catalogCode === "string" ? payload.catalogCode : null;
+      const exactListing = await client.getHtml(
+        `/admin/producto?clave=${encodeURIComponent(product.sku)}`
+      );
+      const exact = extractProductEntries(exactListing.html, exactListing.url).find(
+        (link) => link.href === product.supplierSourceUrl
+      );
+      if (!exact || !isSellableProduct(catalogCode, exact)) continue;
+      collected.set(product.supplierSourceUrl, {
+        catalogCode,
+        link: {
+          ...exact,
+          supplierBrand: product.brand,
+          supplierPartNumber: product.partNumber
+        }
+      });
+      if (run.requestedLimit && collected.size >= run.requestedLimit) break;
+    }
   }
   return {
     families,
@@ -746,11 +1005,30 @@ export async function processSicoddSyncRun(runId: string) {
     for (const item of links) {
       try {
         const knownSource = await database.product.findFirst({
-          select: { id: true, supplierSourceEtag: true },
+          select: {
+            id: true,
+            sku: true,
+            supplierSourceEtag: true,
+            supplierSourcePayload: true
+          },
           where: { supplierSourceUrl: item.link.href }
         });
+        const expectedSku = decodeURIComponent(
+          new URL(item.link.href).pathname.match(/\/admin\/producto\/ficha\/upc\/([^/]+)$/iu)?.[1] ?? ""
+        );
+        if (knownSource && knownSource.sku !== expectedSku) {
+          throw new Error(`La ficha ${item.link.href} apunta a otra clave y requiere reparación de identidad.`);
+        }
+        const sourcePayload =
+          knownSource?.supplierSourcePayload &&
+          typeof knownSource.supplierSourcePayload === "object" &&
+          !Array.isArray(knownSource.supplierSourcePayload)
+            ? (knownSource.supplierSourcePayload as Record<string, unknown>)
+            : null;
+        const requiresParserRefresh =
+          sourcePayload?.parserVersion !== sicoddParserVersion;
         const page = await client.getHtml(item.link.href, {
-          ifNoneMatch: knownSource?.supplierSourceEtag
+          ifNoneMatch: requiresParserRefresh ? undefined : knownSource?.supplierSourceEtag
         });
         if (page.notModified && knownSource) {
           const outcome = await syncNotModifiedSupplierPage({
