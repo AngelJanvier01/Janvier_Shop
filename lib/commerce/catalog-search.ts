@@ -31,7 +31,15 @@ const sortSql = {
 };
 
 function literalPattern(value: string) {
-  return "%" + value.replace(/[\\%_]/g, "\\$&") + "%";
+  const folded = value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  return "%" + folded.replace(/[\\%_]/g, "\\$&") + "%";
+}
+
+function foldedText(field: Prisma.Sql) {
+  return Prisma.sql`LOWER(TRANSLATE(${field}, 'áéíóúüñÁÉÍÓÚÜÑ', 'aeiouunAEIOUUN'))`;
 }
 
 export function catalogSearchQuery(filters: CatalogSearch) {
@@ -58,21 +66,28 @@ export function catalogSearchQuery(filters: CatalogSearch) {
     Prisma.sql`p."partNumber"`
   ];
 
-  const tiers = tokens.map((token) => {
-    const patterns = [...new Set([token, ...getSpanishSearchVariants(token)])].map(
-      literalPattern
-    );
-    return fields.map((field) => Prisma.sql`${field} ILIKE ANY (${patterns}::text[])`);
-  });
+  const patterns = tokens.map((token) => [
+    ...new Set([token, ...getSpanishSearchVariants(token)].map(literalPattern))
+  ]);
   const exactSku = Prisma.sql`(LOWER(p."sku") = LOWER(${filters.query}) OR LOWER(p."upc") = LOWER(${filters.query}))`;
   const exactPart = Prisma.sql`LOWER(p."partNumber") = LOWER(${filters.query})`;
-  if (tiers.length) {
+  if (patterns.length) {
+    // Tokens have no whitespace, so a field separator cannot introduce a match.
+    const combined = foldedText(Prisma.sql`CONCAT_WS(' ', ${Prisma.join(fields)})`);
     const allTerms = Prisma.join(
-      tiers.map((tier) => Prisma.sql`(${Prisma.join(tier, " OR ")})`),
+      patterns.map((set) => Prisma.sql`${combined} LIKE ANY (${set}::text[])`),
       " AND "
     );
     predicates.push(Prisma.sql`(${exactSku} OR ${exactPart} OR (${allTerms}))`);
   }
+  const tiers =
+    filters.sort === "relevance"
+      ? patterns.map((set) =>
+          fields.map(
+            (field) => Prisma.sql`${foldedText(field)} LIKE ANY (${set}::text[])`
+          )
+        )
+      : [];
   const scores = tiers.map(
     (tier) =>
       Prisma.sql`(CASE ${Prisma.join(

@@ -69,7 +69,7 @@ test.describe("Catalogo tecnico", () => {
       waitUntil: "load"
     });
     await expect(page.getByText("16 GB RAM")).toBeVisible();
-    await expect(page.getByText(/Te ayudamos a elegir y confirmar/)).toBeVisible();
+    await expect(page.getByText(/Un asesor puede revisar existencias/)).toBeVisible();
     await expect(page.getByRole("link", { name: "DESCARGAR PDF" })).toHaveAttribute(
       "href",
       `/api/catalog/products/${productSlug}/pdf`
