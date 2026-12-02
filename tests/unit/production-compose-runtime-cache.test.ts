@@ -7,6 +7,8 @@ import { describe, expect, it } from "vitest";
 type ServiceConfiguration = {
   depends_on?: Record<string, { condition?: string }>;
   environment?: Record<string, unknown>;
+  mem_limit?: string;
+  memswap_limit?: string;
   ports?: unknown;
   read_only?: boolean;
   restart?: string;
@@ -64,6 +66,12 @@ async function productionCompose(): Promise<ProductionCompose> {
 }
 
 describe("production Next runtime cache mount", () => {
+  it("sets the web RAM and combined memory plus swap ceilings", async () => {
+    const { web } = (await productionCompose()).services;
+    expect(web.mem_limit).toBe("4g");
+    expect(web.memswap_limit).toBe("5g");
+  });
+
   it("keeps the web root filesystem read-only with the required tmpfs mounts", async () => {
     const compose = await productionCompose();
     const web = compose.services.web;
