@@ -1,4 +1,21 @@
-# JANVIER V4 · Estabilidad y forense
+# JANVIER V4 · Continuación de estabilidad y forense
+
+**Veredicto vigente: PARTIALLY_IMPLEMENTED.** El circuito sintético conecta colector, spool autenticado, PostgreSQL, clasificación, incidente, recuperación, diagnóstico diferido, outbox y consulta administrativa. Persisten las limitaciones señaladas abajo; no se ha demostrado en Ubuntu ni está autorizado para instalarse.
+
+## Entrega del 2 de diciembre de 2026
+
+- Rama `feature/janvier-v4-integral`; SHA inicial `46640e5e5a70b967c97939a152b2c5eae9892adb`; último SHA de código y pruebas `a9d12f2072a9c9dfb05e1698b6b4dba02608f442`. Este informe se registra después; consultar `git rev-parse HEAD` para el SHA documental.
+- Commits: `2c3330b` colector y spool; `7bf1a84` autenticación y consumo; `8d72be2` persistencia y correlación; `b3dd7e3` panel privado; `02cd491` cobertura y límites; `542107e` comprobaciones y retención; `9dc7f5b` filtro y E2E; `a9d12f2` pruebas HTTP.
+- Archivos principales: `scripts/monitoring/host_collector.py`, `host_spool.py`, unidad propuesta en `deploy/systemd`, `compose.forensics.yaml`, módulos `lib/monitoring/forensic-*` y `host-spool.ts`, worker original, `app/(admin)/admin/operaciones`, ruta de informe y pruebas sintéticas. Las cuatro migraciones nuevas `20261202180000` a `20261202180300` son aditivas.
+- **IMPLEMENTED / TESTED_LOCALLY:** colector con fuentes permitidas, cola privada acotada con hash y HMAC, confirmación después de persistir, deduplicación por evento, presión con histéresis, registro de incidentes, clasificación conservadora, diagnóstico diferido y entregas en el outbox existente. El monitor forense está apagado por defecto; no monta el socket Docker en web.
+- **TESTED_LOCALLY:** PostgreSQL 16 desechable en `127.0.0.1:55484`, migraciones aplicadas sin datos productivos. Dos OOM y dos ciclos de contenedor sintéticos produjeron un incidente, recuperación única, un informe y cuatro entradas de correo ficticias. Se probaron duplicados, fallo de persistencia, correo deshabilitado, presión crítica, retención de OOM, HTTP 502 sin OOM y acceso denegado.
+- **TESTED_LOCALLY:** 9 pruebas Python; build con Next.js 16.4.5, TypeScript y ESLint correctos en checkout aislado. Vitest: 245 aprobadas y 9 omitidas en la suite general; pruebas de integración del circuito ejecutadas por separado contra la base desechable. Compose base más override validado sintácticamente.
+- **TESTED_LOCALLY:** Playwright contra servidor de pruebas local y DB desechable: OWNER revisa y descarga, EDITOR recibe 403; filtro y pantalla móvil 390×844 probados. Se utilizó Playwright porque el plugin Browser no estaba disponible. No se usaron cuentas reales ni se envió correo.
+- **REQUIRES_HOST_SETUP / NOT_VERIFIED:** servicio systemd, Docker events y journal/cgroup reales, permisos, cifrado y límites efectivos. `systemd-analyze` no está disponible en el Linux local; no se probó ni instaló la unidad. El grupo docker propuesto proporciona privilegios equivalentes a root y requiere revisión específica antes de cualquier activación.
+- **NOT IMPLEMENTED:** reconciliación completa de incidentes legados, spool de HTTP durante caída DB, canal de alerta externo independiente, análisis completo de causas y tendencias, cobertura íntegra, informe con todas las fuentes, gráficos, paginación y resumen diario. El historial y notas requieren política final de retención y privacidad. Detalle en [forense](JANVIER_INCIDENT_FORENSICS.md).
+- No se modificó Ubuntu productivo, no se reiniciaron servicios, no se enviaron correos, no se ejecutaron migraciones productivas, no se desplegó ni se hizo push. La causa del crecimiento que provocó el OOM sigue desconocida.
+
+## Informe anterior · estado al cierre del sprint previo
 
 **Veredicto: PARTIALLY_IMPLEMENTED. No está preparado para desplegar como solución forense integral.**
 
