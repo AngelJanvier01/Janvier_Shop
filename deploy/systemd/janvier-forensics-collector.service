@@ -1,16 +1,17 @@
 [Unit]
 Description=JANVIER restricted host evidence collector
-After=docker.service
-Requires=docker.service
+After=network.target
 
 [Service]
 Type=simple
 User=janvier-forensics
 Group=janvier-forensics
-# Docker group grants root-equivalent host access; security review is mandatory.
-SupplementaryGroups=docker systemd-journal
+# Journal reading is separate from access to the root-equivalent Docker socket.
+SupplementaryGroups=systemd-journal
 WorkingDirectory=/opt/janvier-forensics
 Environment=JANVIER_FORENSIC_SPOOL=/var/lib/janvier-forensics
+# Fail closed until the independent, reviewed Docker read boundary exists.
+ExecCondition=/usr/bin/false
 ExecStart=/usr/bin/python3 /opt/janvier-forensics/host_collector.py
 Restart=on-failure
 RestartSec=10s
