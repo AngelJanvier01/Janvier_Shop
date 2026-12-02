@@ -1,5 +1,7 @@
 "use client";
 
+import { upperAvailability } from "@/lib/commerce/catalog-availability";
+
 import Link from "next/link";
 import { useState } from "react";
 
@@ -114,11 +116,9 @@ export function CatalogProductCard({
         <div className={styles.productMeta}>
           <span>{upper(product.category)}</span>
           <strong data-stock={product.stockTotal !== null && product.stockTotal > 0}>
-            {product.stockTotal !== null
+            {(product.stockTotal ?? 0) > 0
               ? `${product.stockTotal} ${product.stockTotal === 1 ? "UNIDAD" : "UNIDADES"}`
-              : product.specialOrder
-                ? "BAJO PEDIDO"
-                : "A CONFIRMAR"}
+              : upperAvailability(product)}
           </strong>
         </div>
         <h3>{upper(cardCopy.heading)}</h3>

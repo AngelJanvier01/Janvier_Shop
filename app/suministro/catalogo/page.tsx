@@ -1,4 +1,3 @@
-import { Prisma } from "@/app/generated/prisma/client";
 import Link from "next/link";
 
 import { CatalogFilterPanel, type CatalogFilterValues } from "./catalog-filter-panel";
@@ -13,7 +12,15 @@ import {
   getPublishedCatalogBrandFacets,
   getPublishedCatalogFacets
 } from "@/lib/commerce/catalog-facets";
-import { getSpanishSearchVariants } from "@/lib/commerce/spanish-search";
+import {
+  availabilityLabels,
+  normalizeCatalogAvailability
+} from "@/lib/commerce/catalog-availability";
+import {
+  catalogSearchQuery,
+  countCatalogProducts,
+  type CatalogSort
+} from "@/lib/commerce/catalog-search";
 import { database } from "@/lib/database";
 import { createPageMetadata } from "@/lib/seo";
 
@@ -38,7 +45,6 @@ type FilterOption = {
   count: number;
 };
 
-type CatalogSort = "name" | "price-asc" | "price-desc" | "recent";
 type FilterKey =
   "availability" | "brand" | "category" | "q" | "specs" | "sort" | "subcategory";
 
@@ -54,7 +60,7 @@ export const metadata = createPageMetadata({
 });
 
 function normalizeFilter(value: string | undefined, limit = 80) {
-  return value?.trim().slice(0, limit) ?? "";
+  return typeof value === "string" ? value.trim().slice(0, limit) : "";
 }
 
 function normalizePage(value: string | undefined) {
@@ -65,44 +71,11 @@ function normalizePage(value: string | undefined) {
 function normalizeSort(value: string | undefined): CatalogSort {
   return ["name", "recent", "price-asc", "price-desc"].includes(value ?? "")
     ? (value as CatalogSort)
-    : "name";
+    : "relevance";
 }
 
 function upper(value: string) {
   return value.toLocaleUpperCase("es-MX");
-}
-
-function getSearchTokenGroups(query: string) {
-  return [
-    ...new Set(
-      query
-        .split(/\s+/)
-        .map((token) => token.trim())
-        .filter(Boolean)
-        .slice(0, 8)
-    )
-  ]
-    .map(getSpanishSearchVariants)
-    .filter((variants) => variants.length);
-}
-
-function publicSearchWhere(
-  searchTokenGroups: string[][]
-): Prisma.ProductWhereInput | undefined {
-  if (!searchTokenGroups.length) return undefined;
-  return {
-    AND: searchTokenGroups.map((variants) => ({
-      OR: variants.flatMap((term) => [
-        { brand: { contains: term, mode: "insensitive" } },
-        { category: { contains: term, mode: "insensitive" } },
-        { description: { contains: term, mode: "insensitive" } },
-        { name: { contains: term, mode: "insensitive" } },
-        { partNumber: { contains: term, mode: "insensitive" } },
-        { sku: { contains: term, mode: "insensitive" } },
-        { upc: { contains: term, mode: "insensitive" } }
-      ])
-    }))
-  };
 }
 
 function activeFilterCount(filters: CatalogFilterValues) {
@@ -113,21 +86,8 @@ function activeFilterCount(filters: CatalogFilterValues) {
     filters.subcategory,
     filters.query,
     filters.searchSpecifications ? "specs" : "",
-    filters.sort !== "name" ? filters.sort : ""
+    filters.sort !== "relevance" ? filters.sort : ""
   ].filter(Boolean).length;
-}
-
-function getOrderBy(sort: CatalogSort): Prisma.ProductOrderByWithRelationInput[] {
-  switch (sort) {
-    case "recent":
-      return [{ updatedAt: "desc" }, { name: "asc" }];
-    case "price-asc":
-      return [{ basePriceWithTax: { nulls: "last", sort: "asc" } }, { name: "asc" }];
-    case "price-desc":
-      return [{ basePriceWithTax: { nulls: "last", sort: "desc" } }, { name: "asc" }];
-    default:
-      return [{ name: "asc" }];
-  }
 }
 
 function buildCatalogUrl(filters: CatalogFilterValues, page = 1, omit?: FilterKey) {
@@ -142,7 +102,7 @@ function buildCatalogUrl(filters: CatalogFilterValues, page = 1, omit?: FilterKe
     params.set("availability", filters.availability);
   }
   if (filters.searchSpecifications && omit !== "specs") params.set("specs", "1");
-  if (filters.sort !== "name" && omit !== "sort") params.set("sort", filters.sort);
+  if (filters.sort !== "relevance" && omit !== "sort") params.set("sort", filters.sort);
   if (page > 1) params.set("page", String(page));
   const query = params.toString();
   return query ? `/suministro/catalogo?${query}` : "/suministro/catalogo";
@@ -227,9 +187,7 @@ export default async function CatalogPage({ searchParams }: CatalogPageProps) {
   const selectedCategory = normalizeFilter(params.category);
   const selectedBrand = normalizeFilter(params.brand);
   const selectedSubcategory = normalizeFilter(params.subcategory, 24).toUpperCase();
-  const availability = ["ready", "special"].includes(params.availability ?? "")
-    ? params.availability!
-    : "";
+  const availability = normalizeCatalogAvailability(params.availability);
   const sort = normalizeSort(params.sort);
   const searchSpecifications = params.specs === "1";
   const requestedPage = normalizePage(params.page);
@@ -242,44 +200,7 @@ export default async function CatalogPage({ searchParams }: CatalogPageProps) {
     sort,
     subcategory: selectedSubcategory
   };
-  const searchTokenGroups = getSearchTokenGroups(query);
-  // Product fields use Prisma predicates so pagination and count remain in
-  // PostgreSQL. Technical JSON specifications still require the raw branch.
-  const searchRowsPromise =
-    searchSpecifications && searchTokenGroups.length
-      ? database.$queryRaw<{ id: string }[]>(Prisma.sql`
-        SELECT "id"
-        FROM "Product"
-        WHERE "status"::text = 'PUBLISHED'
-          AND ${Prisma.join(
-            searchTokenGroups.map(
-              (variants) => Prisma.sql`(
-              ${Prisma.join(
-                variants.map((term) => {
-                  const pattern = `%${term}%`;
-                  return Prisma.sql`(
-                    COALESCE("brand", '') ILIKE ${pattern}
-                    OR COALESCE("category", '') ILIKE ${pattern}
-                    OR COALESCE("description", '') ILIKE ${pattern}
-                    OR COALESCE("name", '') ILIKE ${pattern}
-                    OR COALESCE("partNumber", '') ILIKE ${pattern}
-                    OR COALESCE("sku", '') ILIKE ${pattern}
-                    OR COALESCE("upc", '') ILIKE ${pattern}
-                    ${
-                      searchSpecifications
-                        ? Prisma.sql`OR COALESCE("specifications"::text, '') ILIKE ${pattern}`
-                        : Prisma.empty
-                    }
-                  )`;
-                }),
-                " OR "
-              )}
-            )`
-            ),
-            " AND "
-          )}
-      `)
-      : Promise.resolve([] as { id: string }[]);
+  const search = catalogSearchQuery({ ...filters, availability, sort });
   const relatedFamiliesPromise = selectedCategory
     ? database.sicoddCatalogFamily.findMany({
         select: { id: true },
@@ -295,27 +216,8 @@ export default async function CatalogPage({ searchParams }: CatalogPageProps) {
         }
       })
     : Promise.resolve([] as { id: string }[]);
-  const [searchRows, relatedFamilies] = await Promise.all([
-    searchRowsPromise,
-    relatedFamiliesPromise
-  ]);
+  const relatedFamilies = await relatedFamiliesPromise;
   const relatedFamilyIds = relatedFamilies.map((family) => family.id);
-  const catalogScope = { status: "PUBLISHED" as const };
-  const where: Prisma.ProductWhereInput = {
-    ...catalogScope,
-    ...publicSearchWhere(searchSpecifications ? [] : searchTokenGroups),
-    category: selectedCategory || undefined,
-    brand: selectedBrand || undefined,
-    supplierSubcategory: selectedSubcategory
-      ? { is: { code: selectedSubcategory } }
-      : undefined,
-    specialOrder:
-      availability === "ready" ? false : availability === "special" ? true : undefined,
-    id:
-      searchSpecifications && searchTokenGroups.length
-        ? { in: searchRows.map((row) => row.id) }
-        : undefined
-  };
 
   const scopedBrandGroupsPromise =
     selectedCategory || selectedSubcategory
@@ -323,7 +225,7 @@ export default async function CatalogPage({ searchParams }: CatalogPageProps) {
       : Promise.resolve(null);
   const [filteredProducts, facets, subcategoryGroups, scopedBrandGroups, customer] =
     await Promise.all([
-      database.product.count({ where }),
+      countCatalogProducts(search),
       getPublishedCatalogFacets(),
       relatedFamilyIds.length
         ? database.sicoddCatalogSubcategory.findMany({
@@ -365,42 +267,49 @@ export default async function CatalogPage({ searchParams }: CatalogPageProps) {
 
   const totalPages = Math.max(1, Math.ceil(filteredProducts / pageSize));
   const currentPage = Math.min(requestedPage, totalPages);
-  const products = await database.product.findMany({
-    orderBy: getOrderBy(sort),
-    select: {
-      brand: true,
-      category: true,
-      description: true,
-      imageFrameColors: true,
-      imageDerivatives: {
-        orderBy: { sourcePosition: "asc" as const },
-        select: { id: true, processingVersion: true, sourceUrl: true, status: true },
-        where: {
-          OR: [
-            { status: "APPROVED" as const },
-            {
-              reviewedAt: { not: null },
-              status: { in: ["PENDING", "PROCESSING", "RETRY"] as const }
+  const ranked = await database.$queryRaw<{ id: string }[]>(
+    search.page(pageSize, (currentPage - 1) * pageSize)
+  );
+  const productRows = ranked.length
+    ? await database.product.findMany({
+        select: {
+          brand: true,
+          category: true,
+          description: true,
+          imageFrameColors: true,
+          imageDerivatives: {
+            orderBy: { sourcePosition: "asc" as const },
+            select: { id: true, processingVersion: true, sourceUrl: true, status: true },
+            where: {
+              OR: [
+                { status: "APPROVED" as const },
+                {
+                  reviewedAt: { not: null },
+                  status: { in: ["PENDING", "PROCESSING", "RETRY"] as const }
+                }
+              ],
+              storageKey: { not: null }
             }
-          ],
-          storageKey: { not: null }
-        }
-      },
-      galleryUrls: true,
-      id: true,
-      imageUrl: true,
-      name: true,
-      partNumber: true,
-      sku: true,
-      slug: true,
-      specialOrder: true,
-      stockTotal: true,
-      upc: true,
-      warrantyYears: true
-    },
-    skip: (currentPage - 1) * pageSize,
-    take: pageSize,
-    where
+          },
+          galleryUrls: true,
+          id: true,
+          imageUrl: true,
+          name: true,
+          partNumber: true,
+          sku: true,
+          slug: true,
+          specialOrder: true,
+          stockTotal: true,
+          upc: true,
+          warrantyYears: true
+        },
+        where: { status: "PUBLISHED", id: { in: ranked.map(({ id }) => id) } }
+      })
+    : [];
+  const ordered = new Map(productRows.map((product) => [product.id, product]));
+  const products = ranked.flatMap(({ id }) => {
+    const product = ordered.get(id);
+    return product ? [product] : [];
   });
   const categories: FilterOption[] = categoryGroups.map((item) => ({
     count: item._count._all,
@@ -454,7 +363,7 @@ export default async function CatalogPage({ searchParams }: CatalogPageProps) {
           </div>
           <dl className={styles.heroSignals}>
             <div>
-              <dt>PRODUCTOS DISPONIBLES</dt>
+              <dt>PRODUCTOS PUBLICADOS</dt>
               <dd>{totalProducts}</dd>
             </div>
             <div>
@@ -575,9 +484,7 @@ export default async function CatalogPage({ searchParams }: CatalogPageProps) {
                 ) : null}
                 {availability ? (
                   <li>
-                    <span>
-                      {availability === "special" ? "BAJO PEDIDO" : "CON EXISTENCIAS"}
-                    </span>
+                    <span>{upper(availabilityLabels[availability])}</span>
                     <Link
                       aria-label="Quitar tipo de suministro"
                       href={buildCatalogUrl(filters, 1, "availability")}
@@ -587,14 +494,16 @@ export default async function CatalogPage({ searchParams }: CatalogPageProps) {
                     </Link>
                   </li>
                 ) : null}
-                {sort !== "name" ? (
+                {sort !== "relevance" ? (
                   <li>
                     <span>
                       {sort === "recent"
                         ? "ACTUALIZADOS RECIENTEMENTE"
                         : sort === "price-asc"
                           ? "PRECIO: MENOR A MAYOR"
-                          : "PRECIO: MAYOR A MENOR"}
+                          : sort === "price-desc"
+                            ? "PRECIO: MAYOR A MENOR"
+                            : "NOMBRE A–Z"}
                     </span>
                     <Link
                       aria-label="Quitar orden"

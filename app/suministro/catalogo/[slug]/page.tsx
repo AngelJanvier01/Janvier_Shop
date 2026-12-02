@@ -1,4 +1,8 @@
 import type { Metadata } from "next";
+import {
+  catalogAvailability,
+  upperAvailability
+} from "@/lib/commerce/catalog-availability";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache } from "react";
@@ -86,21 +90,13 @@ function getProductDescription(product: {
 }
 
 function availabilityCopy(product: { specialOrder: boolean; stockTotal: number | null }) {
-  if (product.stockTotal !== null) {
-    return {
-      label: product.stockTotal > 0 ? "CON EXISTENCIAS" : "SIN EXISTENCIAS",
-      value: String(product.stockTotal)
-    };
-  }
-  if (product.specialOrder) {
-    return {
-      label: "BAJO PEDIDO",
-      value: "BAJO PEDIDO"
-    };
-  }
+  const availability = catalogAvailability(product);
   return {
-    label: "CONSULTAR DISPONIBILIDAD",
-    value: "A CONFIRMAR"
+    label: upperAvailability(product),
+    value:
+      availability === "ready" || availability === "soldout"
+        ? String(Math.max(product.stockTotal ?? 0, 0))
+        : "—"
   };
 }
 

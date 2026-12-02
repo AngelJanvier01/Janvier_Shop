@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { availabilityLabels } from "@/lib/commerce/catalog-availability";
 
 import styles from "./page.module.css";
 
@@ -54,7 +55,7 @@ function getFilterUrl(pathname: string, values: CatalogFilterValues) {
   if (values.brand) params.set("brand", values.brand);
   if (values.availability) params.set("availability", values.availability);
   if (values.searchSpecifications) params.set("specs", "1");
-  if (values.sort !== "name") params.set("sort", values.sort);
+  if (values.sort !== "relevance") params.set("sort", values.sort);
   const query = params.toString();
   return query ? `${pathname}?${query}` : pathname;
 }
@@ -210,7 +211,7 @@ export function CatalogFilterPanel({
       category: "",
       query: "",
       searchSpecifications: false,
-      sort: "name",
+      sort: "relevance",
       subcategory: ""
     };
     cancelScheduledNavigation();
@@ -348,43 +349,23 @@ export function CatalogFilterPanel({
         </div>
 
         <fieldset className={styles.availability}>
-          <legend>TIPO DE SUMINISTRO</legend>
-          <label>
-            <input
-              checked={!formValues.availability}
-              name="availability"
-              onChange={(event) =>
-                updateFilter("availability", event.currentTarget.value)
-              }
-              type="radio"
-              value=""
-            />
-            <span>TODO EL CATÁLOGO</span>
-          </label>
-          <label>
-            <input
-              checked={formValues.availability === "ready"}
-              name="availability"
-              onChange={(event) =>
-                updateFilter("availability", event.currentTarget.value)
-              }
-              type="radio"
-              value="ready"
-            />
-            <span>CON EXISTENCIAS</span>
-          </label>
-          <label>
-            <input
-              checked={formValues.availability === "special"}
-              name="availability"
-              onChange={(event) =>
-                updateFilter("availability", event.currentTarget.value)
-              }
-              type="radio"
-              value="special"
-            />
-            <span>BAJO PEDIDO</span>
-          </label>
+          <legend>DISPONIBILIDAD</legend>
+          {Object.entries({ "": "Todas", ...availabilityLabels }).map(
+            ([value, label]) => (
+              <label key={value}>
+                <input
+                  checked={formValues.availability === value}
+                  name="availability"
+                  onChange={(event) =>
+                    updateFilter("availability", event.currentTarget.value)
+                  }
+                  type="radio"
+                  value={value}
+                />
+                <span>{label}</span>
+              </label>
+            )
+          )}
         </fieldset>
 
         <label className={styles.sortField}>
@@ -393,6 +374,7 @@ export function CatalogFilterPanel({
             onChange={(event) => updateFilter("sort", event.currentTarget.value)}
             value={formValues.sort}
           >
+            <option value="relevance">RELEVANCIA</option>
             <option value="name">NOMBRE A–Z</option>
             <option value="recent">ACTUALIZADOS RECIENTEMENTE</option>
             <option value="price-asc">PRECIO: MENOR A MAYOR</option>
