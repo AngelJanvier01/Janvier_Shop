@@ -5,3 +5,6 @@
 *.timer text eol=lf
 # Preserve the existing Ubuntu migration checksum across platforms.
 prisma/migrations/20261106190000_operations_monitor_alert/migration.sql text eol=lf
+prisma/migrations/20261202180000_forensic_incidents/migration.sql text eol=lf
+prisma/migrations/20261202180100_forensic_audit/migration.sql text eol=lf
+prisma/migrations/20261202180200_forensic_pressure/migration.sql text eol=lf

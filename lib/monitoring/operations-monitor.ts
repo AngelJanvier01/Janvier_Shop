@@ -4,6 +4,7 @@ import { getEmailConfiguration } from "@/lib/notifications/config";
 import { queueAdminEmail } from "@/lib/notifications/outbox";
 
 import { probeHttpHealth } from "./health-probe";
+import { recordWebFailure, recordWebRecovery } from "./forensic-store";
 
 type Incident = {
   actionUrl?: string;
@@ -43,25 +44,28 @@ async function webIncident(
   label: string,
   url: string | null,
   actionUrl?: string
-): Promise<Incident | null> {
-  if (!url) return null;
+): Promise<{ incident: Incident | null; healthy: boolean | null }> {
+  if (!url) return { incident: null, healthy: null };
   const result = await probeHttpHealth(url);
-  if (result.healthy) return null;
+  if (result.healthy) return { incident: null, healthy: true };
   return {
-    actionUrl,
-    details: [
-      { label: "Comprobación", value: label },
-      {
-        label: "HTTP",
-        value: result.status === null ? "Sin respuesta" : String(result.status)
-      },
-      { label: "Detalle", value: result.detail },
-      { label: "Causa", value: "Desconocida" }
-    ],
-    key,
-    summary:
-      "El monitor no pudo confirmar que la aplicación y su conexión a PostgreSQL estén disponibles.",
-    title: `Sitio ${label.toLowerCase()} no disponible`
+    healthy: false,
+    incident: {
+      actionUrl,
+      details: [
+        { label: "Comprobación", value: label },
+        {
+          label: "HTTP",
+          value: result.status === null ? "Sin respuesta" : String(result.status)
+        },
+        { label: "Detalle", value: result.detail },
+        { label: "Causa", value: "Desconocida" }
+      ],
+      key,
+      summary:
+        "El monitor no pudo confirmar que la aplicación y su conexión a PostgreSQL estén disponibles.",
+      title: `Sitio ${label.toLowerCase()} no disponible`
+    } satisfies Incident
   };
 }
 
@@ -239,7 +243,10 @@ async function synchronizeIncident(
   return { queued: 0 };
 }
 
-export async function synchronizeOperationsMonitor(now = new Date()) {
+export async function synchronizeOperationsMonitor(
+  now = new Date(),
+  options: { allowForensicRecovery?: boolean } = {}
+) {
   const configuration = getEmailConfiguration();
   const internalUrl = configuredUrl("MONITOR_INTERNAL_HEALTH_URL");
   const publicUrl = configuredUrl("MONITOR_PUBLIC_HEALTH_URL");
@@ -248,11 +255,23 @@ export async function synchronizeOperationsMonitor(now = new Date()) {
     webIncident("web-public", "público", publicUrl, configuration.appUrl),
     databaseIncidents(now, configuration.appUrl)
   ]);
-  if (internal) databaseResults.set(internal.key, internal);
-  if (publicResult) databaseResults.set(publicResult.key, publicResult);
+  if (internal.incident) databaseResults.set(internal.incident.key, internal.incident);
+  if (publicResult.incident)
+    databaseResults.set(publicResult.incident.key, publicResult.incident);
+
+  if (process.env.JANVIER_FORENSICS_ENABLED === "true") {
+    await recordWebFailure(internal.healthy, publicResult.healthy, now);
+    if (options.allowForensicRecovery)
+      await recordWebRecovery(internal.healthy, publicResult.healthy, now);
+  }
 
   let queued = 0;
   for (const key of monitorKeys) {
+    if (
+      process.env.JANVIER_FORENSICS_ENABLED === "true" &&
+      (key === "web-internal" || key === "web-public")
+    )
+      continue;
     if ((key === "web-internal" && !internalUrl) || (key === "web-public" && !publicUrl))
       continue;
     const result = await synchronizeIncident(key, databaseResults.get(key) ?? null, now);

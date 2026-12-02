@@ -186,6 +186,8 @@ enum AdminAuditEventType {
   SPEI_PROOF_DOWNLOADED
   DIAGNOSTIC_SPAM_CLASSIFIED
   DIAGNOSTIC_SPAM_RESTORED
+  FORENSIC_REPORT_DOWNLOADED
+  FORENSIC_INCIDENT_REVIEWED
 }
 
 enum NotificationDeliveryProvider {
@@ -2023,4 +2025,68 @@ model EmailOutbox {
   @@index([createdAt])
   @@index([proposalEventId])
   @@index([sicoddSyncRunId, kind])
+}
+
+// Operational evidence is separate from the email queue and its retention policy.
+model ForensicIncident {
+  id               String   @id @default(cuid())
+  service          String   @db.VarChar(64)
+  openedAt         DateTime
+  recoveredAt      DateTime?
+  severity         String   @default("WARNING") @db.VarChar(16)
+  diagnosis        String   @default("UNKNOWN_CAUSE") @db.VarChar(40)
+  certainty        String   @default("UNKNOWN") @db.VarChar(16)
+  diagnosisDueAt   DateTime?
+  diagnosedAt      DateTime?
+  reviewedAt       DateTime?
+  reviewedBy       String?  @db.VarChar(191)
+  reviewNote       String?  @db.VarChar(2000)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  events           ForensicEvent[]
+  deliveries       ForensicDelivery[]
+
+  @@index([service, openedAt])
+  @@index([recoveredAt, openedAt])
+  @@index([diagnosisDueAt])
+}
+
+model ForensicEvent {
+  id          String   @id @db.Char(64)
+  incidentId  String?
+  service     String   @db.VarChar(64)
+  kind        String   @db.VarChar(32)
+  source      String   @db.VarChar(16)
+  containerId String?  @db.Char(64)
+  observedAt  DateTime
+  payload     Json
+  createdAt   DateTime @default(now())
+  incident    ForensicIncident? @relation(fields: [incidentId], references: [id], onDelete: SetNull)
+
+  @@index([service, observedAt])
+  @@index([incidentId, observedAt])
+}
+
+model ForensicDelivery {
+  id          String   @id @default(cuid())
+  incidentId  String
+  kind        String   @db.VarChar(32)
+  state       String   @default("PENDING") @db.VarChar(16)
+  dedupeKey   String   @unique @db.VarChar(190)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  incident    ForensicIncident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@unique([incidentId, kind])
+  @@index([state, createdAt])
+}
+
+model ForensicPressure {
+  service   String   @id @db.VarChar(64)
+  level     String   @default("NORMAL") @db.VarChar(16)
+  candidate String?  @db.VarChar(16)
+  count     Int      @default(0)
+  containerId String? @db.Char(64)
+  observedAt DateTime?
+  updatedAt DateTime @updatedAt
 }

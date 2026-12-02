@@ -1,0 +1,10 @@
+# Optional, separately reviewed override. Never mount Docker into this container.
+services:
+  operations-monitor:
+    environment:
+      JANVIER_FORENSICS_ENABLED: "true"
+      JANVIER_FORENSIC_SPOOL: /var/lib/janvier-forensics
+      JANVIER_FORENSIC_KEY_FILE: /run/secrets/janvier-forensic-key
+    volumes:
+      - ${JANVIER_FORENSIC_SPOOL_DIR:?Set an existing private host spool}:/var/lib/janvier-forensics
+      - ${JANVIER_FORENSIC_KEY_PATH:?Set an existing private key file}:/run/secrets/janvier-forensic-key:ro
