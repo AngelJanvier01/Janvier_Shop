@@ -2065,6 +2065,7 @@ model ForensicEvent {
 
   @@index([service, observedAt])
   @@index([incidentId, observedAt])
+  @@index([kind, observedAt])
 }
 
 model ForensicDelivery {

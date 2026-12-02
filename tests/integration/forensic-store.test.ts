@@ -6,6 +6,7 @@ import {
   completeForensicDiagnoses,
   queueForensicDeliveries
 } from "@/lib/monitoring/forensic-notifications";
+import { pruneForensicSamples } from "@/lib/monitoring/forensic-retention";
 
 const isolated =
   process.env.JANVIER_FORENSIC_DB_TEST === "1" &&
@@ -114,9 +115,93 @@ describe.skipIf(!isolated)("forensic incidents in disposable PostgreSQL", () => 
         await database.emailOutbox.deleteMany({
           where: { dedupeKey: { startsWith: `forensic:${incidentId}:` } }
         });
-      await database.forensicEvent.deleteMany({ where: { id: { in: ids } } });
+      await database.forensicEvent.deleteMany({
+        where: { OR: [{ id: { in: ids } }, ...(incidentId ? [{ incidentId }] : [])] }
+      });
       if (incidentId)
         await database.forensicIncident.delete({ where: { id: incidentId } });
+    }
+  });
+
+  it("persists memory pressure across samples and does not recover while critical", async () => {
+    const ids = ["4", "5", "6", "7", "8", "9"].map((x) => x.repeat(64));
+    const sample = (at: number, used: number): HostEvidence => ({
+      kind: "MEMORY",
+      source: "CGROUP",
+      service: "web",
+      containerId: "b".repeat(64),
+      observedAt: new Date(
+        Date.parse("2026-12-01T22:00:00Z") + at * 15_000
+      ).toISOString(),
+      memoryCurrent: used,
+      memoryLimit: 100
+    });
+    let incidentId: string | undefined;
+    try {
+      for (let i = 0; i < 3; i++) await persistHostEvidence(ids[i], sample(i, 90));
+      const incident = await database.forensicIncident.findFirstOrThrow({
+        where: { service: "web", recoveredAt: null },
+        include: { deliveries: true }
+      });
+      incidentId = incident.id;
+      expect(incident.deliveries.map((item) => item.kind).sort()).toEqual([
+        "INITIAL",
+        "MEMORY_CRITICAL"
+      ]);
+      await recordWebRecovery(true, true, new Date("2026-12-01T22:01:00Z"));
+      expect(
+        (await database.forensicIncident.findUniqueOrThrow({ where: { id: incidentId } }))
+          .recoveredAt
+      ).toBeNull();
+      for (let i = 3; i < 6; i++) await persistHostEvidence(ids[i], sample(i, 60));
+      await recordWebRecovery(true, true, new Date("2026-12-01T22:02:00Z"));
+      expect(
+        (await database.forensicIncident.findUniqueOrThrow({ where: { id: incidentId } }))
+          .recoveredAt
+      ).not.toBeNull();
+    } finally {
+      await database.forensicEvent.deleteMany({
+        where: { OR: [{ id: { in: ids } }, ...(incidentId ? [{ incidentId }] : [])] }
+      });
+      if (incidentId)
+        await database.forensicIncident.delete({ where: { id: incidentId } });
+      await database.forensicPressure.deleteMany({ where: { service: "web" } });
+    }
+  });
+
+  it("retains OOM evidence while pruning old routine samples", async () => {
+    const memory = "a".repeat(64);
+    const oom = "b".repeat(64);
+    try {
+      await database.forensicEvent.createMany({
+        data: [
+          {
+            id: memory,
+            service: "host",
+            kind: "MEMORY",
+            source: "CGROUP",
+            observedAt: new Date("2026-01-01T00:00:00Z"),
+            payload: {}
+          },
+          {
+            id: oom,
+            service: "host",
+            kind: "OOM",
+            source: "KERNEL",
+            observedAt: new Date("2026-01-01T00:00:00Z"),
+            payload: {}
+          }
+        ]
+      });
+      await pruneForensicSamples(new Date("2026-12-02T00:00:00Z"), 30);
+      expect(
+        await database.forensicEvent.findUnique({ where: { id: memory } })
+      ).toBeNull();
+      expect(
+        await database.forensicEvent.findUnique({ where: { id: oom } })
+      ).not.toBeNull();
+    } finally {
+      await database.forensicEvent.deleteMany({ where: { id: { in: [memory, oom] } } });
     }
   });
 });

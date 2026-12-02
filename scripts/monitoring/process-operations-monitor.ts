@@ -1,15 +1,17 @@
 import "dotenv/config";
 
 import { setTimeout as wait } from "node:timers/promises";
-import { readFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 
 import { database } from "../../lib/database";
 import { synchronizeOperationsMonitor } from "../../lib/monitoring/operations-monitor";
 import { consumeHostSpool } from "../../lib/monitoring/host-spool";
 import { persistHostEvidence } from "../../lib/monitoring/forensic-store";
 import { completeForensicDiagnoses, queueForensicDeliveries } from "../../lib/monitoring/forensic-notifications";
+import { pruneForensicSamples } from "../../lib/monitoring/forensic-retention";
 
 let stopping = false;
+let nextRetentionAt = 0;
 process.once("SIGINT", () => {
   stopping = true;
 });
@@ -31,6 +33,10 @@ try {
         const root = process.env.JANVIER_FORENSIC_SPOOL;
         const keyPath = process.env.JANVIER_FORENSIC_KEY_FILE;
         if (!root || !keyPath) throw new Error("Forensic spool configuration missing");
+        const keyStat = await lstat(keyPath);
+        if (!keyStat.isFile() || keyStat.isSymbolicLink() || keyStat.size < 32 || keyStat.size > 4096 ||
+            (process.platform !== "win32" && (keyStat.mode & 0o077) !== 0))
+          throw new Error("Invalid forensic key file");
         const key = await readFile(keyPath);
         const spool = await consumeHostSpool(root, key, persistHostEvidence);
         if (spool.invalid) console.error(JSON.stringify({ component: "operations-monitor", outcome: "invalid-evidence", count: spool.invalid }));
@@ -40,15 +46,20 @@ try {
       if (process.env.JANVIER_FORENSICS_ENABLED === "true") {
         if (allowForensicRecovery) await completeForensicDiagnoses(new Date());
         await queueForensicDeliveries();
+        if (Date.now() >= nextRetentionAt) {
+          const days = Number(process.env.JANVIER_FORENSIC_RETENTION_DAYS ?? "30");
+          await pruneForensicSamples(new Date(), days);
+          nextRetentionAt = Date.now() + 60 * 60_000;
+        }
       }
       if (result.active || result.queued) {
         console.info(JSON.stringify({ component: "operations-monitor", ...result }));
       }
-    } catch (error) {
+    } catch {
       console.error(
         JSON.stringify({
           component: "operations-monitor",
-          message: error instanceof Error ? error.message : "Error desconocido",
+          message: "No fue posible completar el ciclo; verificar fuentes y configuración.",
           outcome: "iteration-failed"
         })
       );

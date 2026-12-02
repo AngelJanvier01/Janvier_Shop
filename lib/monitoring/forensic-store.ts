@@ -1,4 +1,5 @@
 import type { Prisma } from "@/app/generated/prisma/client";
+import { createHash } from "node:crypto";
 import { database } from "@/lib/database";
 import { classifyIncident } from "./incident-evidence";
 import type { HostEvidence } from "./host-spool";
@@ -176,6 +177,23 @@ export async function recordWebRecovery(
       where: { id: incident.id },
       data: { recoveredAt: now, diagnosisDueAt: new Date(now.getTime() + 3 * 60_000) }
     });
+    const eventId = createHash("sha256")
+      .update(`web-recovered:${incident.id}:${now.toISOString()}`)
+      .digest("hex");
+    await tx.forensicEvent.createMany({
+      data: [
+        {
+          id: eventId,
+          incidentId: incident.id,
+          service: "web",
+          kind: "WEB_RECOVERED",
+          source: "MONITOR",
+          observedAt: now,
+          payload: { localHealthy, publicHealthy }
+        }
+      ],
+      skipDuplicates: true
+    });
     await tx.forensicDelivery.create({
       data: {
         incidentId: incident.id,
@@ -190,25 +208,67 @@ export async function recordWebRecovery(
 export async function recordWebFailure(
   localHealthy: boolean | null,
   publicHealthy: boolean | null,
-  now: Date
+  now: Date,
+  localStatus: number | null = null,
+  publicStatus: number | null = null
 ) {
   if (localHealthy !== false && publicHealthy !== false) return;
   await database.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${"janvier-forensics:web"}))::text`;
     const active = await tx.forensicIncident.findFirst({
       where: { service: "web", recoveredAt: null },
-      select: { id: true }
+      select: { id: true, certainty: true }
     });
-    if (active) return;
-    const incident = await tx.forensicIncident.create({
-      data: { service: "web", openedAt: now }
-    });
-    await tx.forensicDelivery.create({
-      data: {
-        incidentId: incident.id,
-        kind: "INITIAL",
-        dedupeKey: `forensic:${incident.id}:INITIAL`
-      }
+    const incident =
+      active ??
+      (await tx.forensicIncident.create({
+        data: { service: "web", openedAt: now },
+        select: { id: true, certainty: true }
+      }));
+    if (!active) {
+      await tx.forensicDelivery.create({
+        data: {
+          incidentId: incident.id,
+          kind: "INITIAL",
+          dedupeKey: `forensic:${incident.id}:INITIAL`
+        }
+      });
+    }
+    if (incident.certainty !== "CONFIRMED") {
+      const inferred = classifyIncident(
+        {
+          service: "web",
+          containerId: null,
+          start: now.toISOString(),
+          end: now.toISOString(),
+          exitCode: null,
+          localHealthy,
+          publicHealthy
+        },
+        []
+      );
+      await tx.forensicIncident.update({
+        where: { id: incident.id },
+        data: { diagnosis: inferred.type, certainty: inferred.confidence }
+      });
+    }
+    const payload = { localHealthy, publicHealthy, localStatus, publicStatus };
+    const eventId = createHash("sha256")
+      .update(`web-probe:${incident.id}:${now.toISOString()}:${JSON.stringify(payload)}`)
+      .digest("hex");
+    await tx.forensicEvent.createMany({
+      data: [
+        {
+          id: eventId,
+          incidentId: incident.id,
+          service: "web",
+          kind: "WEB_UNAVAILABLE",
+          source: "MONITOR",
+          observedAt: now,
+          payload
+        }
+      ],
+      skipDuplicates: true
     });
   });
 }

@@ -79,7 +79,10 @@ for k,source,t,extra in [
         include: { deliveries: true, events: true }
       });
       expect(incident.diagnosis).toBe("OOM_CONFIRMED");
-      expect(incident.events).toHaveLength(6);
+      expect(
+        incident.events.filter((event) => event.kind === "WEB_RECOVERED")
+      ).toHaveLength(1);
+      expect(incident.events).toHaveLength(7);
       expect(incident.deliveries.map((item) => item.kind).sort()).toEqual([
         "INITIAL",
         "OOM",
@@ -97,7 +100,9 @@ for k,source,t,extra in [
         await database.emailOutbox.deleteMany({
           where: { dedupeKey: { startsWith: `forensic:${incidentId}:` } }
         });
-      await database.forensicEvent.deleteMany({ where: { id: { in: ids } } });
+      await database.forensicEvent.deleteMany({
+        where: { OR: [{ id: { in: ids } }, ...(incidentId ? [{ incidentId }] : [])] }
+      });
       if (incidentId)
         await database.forensicIncident.delete({ where: { id: incidentId } });
       if (!parent.startsWith(join(tmpdir(), "janvier-circuit-")))

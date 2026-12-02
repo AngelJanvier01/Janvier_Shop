@@ -44,12 +44,17 @@ async function webIncident(
   label: string,
   url: string | null,
   actionUrl?: string
-): Promise<{ incident: Incident | null; healthy: boolean | null }> {
-  if (!url) return { incident: null, healthy: null };
+): Promise<{
+  incident: Incident | null;
+  healthy: boolean | null;
+  status: number | null;
+}> {
+  if (!url) return { incident: null, healthy: null, status: null };
   const result = await probeHttpHealth(url);
-  if (result.healthy) return { incident: null, healthy: true };
+  if (result.healthy) return { incident: null, healthy: true, status: result.status };
   return {
     healthy: false,
+    status: result.status,
     incident: {
       actionUrl,
       details: [
@@ -260,7 +265,13 @@ export async function synchronizeOperationsMonitor(
     databaseResults.set(publicResult.incident.key, publicResult.incident);
 
   if (process.env.JANVIER_FORENSICS_ENABLED === "true") {
-    await recordWebFailure(internal.healthy, publicResult.healthy, now);
+    await recordWebFailure(
+      internal.healthy,
+      publicResult.healthy,
+      now,
+      internal.status,
+      publicResult.status
+    );
     if (options.allowForensicRecovery)
       await recordWebRecovery(internal.healthy, publicResult.healthy, now);
   }
