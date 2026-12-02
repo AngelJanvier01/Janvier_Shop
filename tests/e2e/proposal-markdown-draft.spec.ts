@@ -111,6 +111,17 @@ test.describe("Markdown drafts", () => {
       });
       expect(sections.map((section) => section.sourceId)).toEqual(["context", "scope"]);
       expect(sections[0]?.contentAst).not.toBeNull();
+      const archivedSection = await database.proposalSection.create({
+        data: {
+          isIncluded: false,
+          position: 1001,
+          removedAt: new Date(),
+          revisionId: revision.id,
+          sourceId: "retired-section",
+          title: "Sección retirada antes de V4",
+          type: "CONTEXT"
+        }
+      });
       expect(
         await database.proposalMarkdownCheckpoint.findFirst({
           select: { reason: true },
@@ -145,6 +156,9 @@ test.describe("Markdown drafts", () => {
       await expect(
         studio.getByText("Borrador Markdown guardado automáticamente.")
       ).toBeVisible();
+      expect(
+        await database.proposalSection.findUnique({ where: { id: archivedSection.id } })
+      ).toMatchObject({ isIncluded: false, position: 3, removedAt: expect.any(Date) });
 
       await page.reload({ waitUntil: "domcontentloaded" });
       const history = page.getByTestId("markdown-history-panel");

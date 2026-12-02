@@ -10,11 +10,7 @@ import type {
 } from "./schemas";
 
 export type MarkdownDraftWriteReason =
-  | "IMPORT"
-  | "MANUAL_SAVE"
-  | "REIMPORT_REPLACE"
-  | "TEMPLATE_APPLIED"
-  | "RESTORE";
+  "IMPORT" | "MANUAL_SAVE" | "REIMPORT_REPLACE" | "TEMPLATE_APPLIED" | "RESTORE";
 
 export type MarkdownDraftWriteRequest = {
   expectedSourceHash: string | null;
@@ -176,12 +172,17 @@ export async function persistMarkdownDraft(
           select: { id: true, version: true }
         });
 
-    // Shift old positions once so replacement order cannot violate the unique
-    // (revisionId, position) constraint while sourceIds are updated in place.
-    await transaction.proposalSection.updateMany({
-      data: { position: { increment: 1000 } },
-      where: { revisionId }
-    });
+    // Stage each section in an unused range below all existing positions.
+    // Removed sections can occupy large positive positions from earlier saves.
+    await transaction.$executeRaw`
+      WITH staged AS (
+        SELECT "id", LEAST(MIN("position") OVER (), 0)
+          - ROW_NUMBER() OVER (ORDER BY "position", "id") AS "temporaryPosition"
+        FROM "ProposalSection" WHERE "revisionId" = ${revisionId}
+      )
+      UPDATE "ProposalSection" section SET "position" = staged."temporaryPosition"::integer
+      FROM staged WHERE section."id" = staged."id"
+    `;
     const sourceIds = document.sections.map((section) => section.sourceId);
     await transaction.proposalSection.updateMany({
       data: { isIncluded: false, removedAt: now },
@@ -225,6 +226,18 @@ export async function persistMarkdownDraft(
         }
       });
     }
+
+    // Sections not reassigned by the import keep their existing relative order
+    // after the imported sections, without accumulating large position offsets.
+    await transaction.$executeRaw`
+      WITH remaining AS (
+        SELECT "id", ROW_NUMBER() OVER (ORDER BY "position" DESC, "id") AS "slot"
+        FROM "ProposalSection"
+        WHERE "revisionId" = ${revisionId} AND "position" < 0
+      )
+      UPDATE "ProposalSection" section SET "position" = (${document.sections.length}::integer + remaining."slot")::integer
+      FROM remaining WHERE section."id" = remaining."id"
+    `;
 
     const checkpoint = await transaction.proposalMarkdownCheckpoint.findFirst({
       orderBy: { sequence: "desc" },
