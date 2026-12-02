@@ -48,6 +48,9 @@ export default async function AdminLayout({
                 {item.label}
               </Link>
             ))}
+            {(admin.role === "ADMIN" || admin.role === "OWNER") && (
+              <Link href="/admin/operaciones">Operaciones</Link>
+            )}
             <span>{admin.email}</span>
           </nav>
           <ThemeToggle />
@@ -59,6 +62,9 @@ export default async function AdminLayout({
                   {item.label}
                 </Link>
               ))}
+              {(admin.role === "ADMIN" || admin.role === "OWNER") && (
+                <Link href="/admin/operaciones">Operaciones</Link>
+              )}
               <span>{admin.email}</span>
             </nav>
           </details>
