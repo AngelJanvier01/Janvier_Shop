@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
 from datetime import datetime, timezone
@@ -106,7 +107,37 @@ def host_memory(proc_root=PROC):
                 result[allowed[key]] = int(parts[0]) * 1024
     except OSError:
         pass
+    try:
+        value = (proc_root / "uptime").read_text(encoding="ascii").split()[0].split(".")[0]
+        if value.isdecimal():
+            result["hostUptimeSeconds"] = int(value)
+    except (OSError, IndexError):
+        pass
     return result
+
+
+def record_host_boot(spool, proc_root=PROC):
+    boot_id = (proc_root / "sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+    if not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", boot_id):
+        raise ValueError("invalid boot id")
+    marker = spool.root / "last-boot-id"
+    if marker.is_symlink():
+        raise ValueError("invalid boot marker")
+    previous = marker.read_text(encoding="ascii") if marker.exists() else None
+    if previous and previous != boot_id:
+        spool.put({"kind": "HOST_REBOOT", "source": "HOST", "service": "host",
+                   "observedAt": utc_now(), "bootId": boot_id})
+    fd, name = tempfile.mkstemp(prefix=".boot-", dir=spool.root)
+    try:
+        with os.fdopen(fd, "w", encoding="ascii") as stream:
+            os.chmod(name, 0o600)
+            stream.write(boot_id)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, marker)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
 
 
 def read_container_ids():
@@ -212,12 +243,14 @@ def watch_kernel(spool):
 
 def run():
     key_file = Path("/etc/janvier-forensics/collector.key")
-    if key_file.is_symlink() or not key_file.is_file() or key_file.stat().st_mode & 0o077:
+    if (key_file.is_symlink() or not key_file.is_file() or key_file.stat().st_mode & 0o077
+            or not 32 <= key_file.stat().st_size <= 4096):
         raise PermissionError("collector key must be a private regular file")
     key = key_file.read_bytes()
     spool = Spool(os.environ.get("JANVIER_FORENSIC_SPOOL", "/var/lib/janvier-forensics"), key)
     previous = {}
     next_prune = 0.0
+    record_host_boot(spool)
     # Initial baseline is not an OOM event. A restart or unavailable source is a coverage gap.
     threading.Thread(target=watch_docker_events, args=(spool,), daemon=True).start()
     threading.Thread(target=watch_kernel, args=(spool,), daemon=True).start()

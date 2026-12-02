@@ -17,6 +17,7 @@ const evidenceSchema = z
       "CONTAINER_START",
       "MEMORY",
       "HOST",
+      "HOST_REBOOT",
       "COVERAGE_GAP"
     ]),
     source: z.enum(["CGROUP", "KERNEL", "DOCKER", "HOST", "COLLECTOR"]),
@@ -25,6 +26,7 @@ const evidenceSchema = z
     observedAt: timestamp,
     coverageStart: timestamp.optional(),
     coverageEnd: timestamp.optional(),
+    bootId: z.string().uuid().optional(),
     pid: nonnegative.optional(),
     exitCode: nonnegative.optional(),
     memoryCurrent: nonnegative.optional(),
@@ -35,7 +37,8 @@ const evidenceSchema = z
     hostMemoryTotal: nonnegative.optional(),
     hostMemoryAvailable: nonnegative.optional(),
     hostSwapTotal: nonnegative.optional(),
-    hostSwapFree: nonnegative.optional()
+    hostSwapFree: nonnegative.optional(),
+    hostUptimeSeconds: nonnegative.optional()
   })
   .strict()
   .refine((event) => Number.isFinite(Date.parse(event.observedAt)))
@@ -74,7 +77,7 @@ async function validAck(path: string, name: string, key: Buffer) {
 const envelopeSchema = z
   .object({
     id: z.string().regex(id),
-    payload: z.string().max(8192),
+    payload: z.string().max(1368),
     signature: z.string().regex(id)
   })
   .strict();
@@ -85,7 +88,7 @@ export function verifyHostEnvelope(
   bytes: Buffer,
   key: Buffer
 ): HostEvidence {
-  if (!id.test(name) || key.length < 32 || bytes.length > 12288)
+  if (!id.test(name) || key.length < 32 || bytes.length > 2048)
     throw new Error("Invalid evidence envelope");
   const envelope = envelopeSchema.parse(JSON.parse(bytes.toString("utf8")));
   const payload = Buffer.from(envelope.payload, "base64");
@@ -127,7 +130,7 @@ export async function consumeHostSpool(
       if (await validAck(join(acksPath, name + ".ack"), name, key)) continue;
       const path = join(eventsPath, file);
       const fileStat = await lstat(path);
-      if (!fileStat.isFile() || fileStat.isSymbolicLink() || fileStat.size > 12288)
+      if (!fileStat.isFile() || fileStat.isSymbolicLink() || fileStat.size > 2048)
         throw new Error("Unsafe evidence file");
       const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
       try {

@@ -11,14 +11,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 SERVICES = frozenset(("web", "database", "operations-monitor", "email-worker"))
-KINDS = frozenset(("OOM", "OOM_HINT", "CONTAINER_DIE", "CONTAINER_START", "MEMORY", "HOST", "COVERAGE_GAP"))
+KINDS = frozenset(("OOM", "OOM_HINT", "CONTAINER_DIE", "CONTAINER_START", "MEMORY", "HOST", "HOST_REBOOT", "COVERAGE_GAP"))
 SOURCES = frozenset(("CGROUP", "KERNEL", "DOCKER", "HOST", "COLLECTOR"))
 KEYS = frozenset(("kind", "source", "service", "containerId", "observedAt", "pid",
                   "exitCode", "memoryCurrent", "memoryPeak", "memoryLimit", "swapCurrent",
                   "oomKillCount", "hostMemoryTotal", "hostMemoryAvailable", "hostSwapTotal",
-                  "hostSwapFree", "coverageStart", "coverageEnd"))
+                  "hostSwapFree", "hostUptimeSeconds", "coverageStart", "coverageEnd", "bootId"))
 NUMERIC = KEYS - frozenset(("kind", "source", "service", "containerId", "observedAt",
-                            "coverageStart", "coverageEnd"))
+                            "coverageStart", "coverageEnd", "bootId"))
 
 
 def validate(record):
@@ -40,6 +40,10 @@ def validate(record):
     if container is not None and (not isinstance(container, str) or len(container) != 64
                                    or any(c not in "0123456789abcdef" for c in container)):
         raise ValueError("full container id required")
+    if "bootId" in record:
+        import uuid
+        if str(uuid.UUID(record["bootId"])) != record["bootId"]:
+            raise ValueError("invalid boot id")
     for key in NUMERIC:
         if key in record and (type(record[key]) is not int or record[key] < 0):
             raise ValueError("invalid numeric value")
@@ -127,6 +131,8 @@ class Spool:
 
     def _put(self, record):
         payload = canonical(record)
+        if len(payload) > 1024:
+            raise ValueError("evidence record exceeds size limit")
         identifier = hashlib.sha256(payload).hexdigest()
         signature = hmac.new(self.key, payload, hashlib.sha256).hexdigest()
         envelope = json.dumps({"id": identifier, "payload": base64.b64encode(payload).decode("ascii"),

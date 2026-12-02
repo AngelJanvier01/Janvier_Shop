@@ -4,11 +4,23 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "monitoring"))
-from host_collector import ingest_docker_event, ingest_kernel_event, sample_container
+from host_collector import ingest_docker_event, ingest_kernel_event, record_host_boot, sample_container
 from host_spool import Spool
 
 
 class CollectorTests(unittest.TestCase):
+    def test_boot_change_is_observed_without_guessing_cause(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            boot = root / "proc" / "sys" / "kernel" / "random"
+            boot.mkdir(parents=True)
+            spool = Spool(root / "spool", b"test-key-" * 4)
+            (boot / "boot_id").write_text("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+            record_host_boot(spool, root / "proc")
+            self.assertEqual(len(list(spool.events.glob("*.json"))), 0)
+            (boot / "boot_id").write_text("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
+            record_host_boot(spool, root / "proc")
+            self.assertEqual(len(list(spool.events.glob("*.json"))), 1)
     def test_kernel_requires_same_record_cgroup_id_and_pid(self):
         with tempfile.TemporaryDirectory() as temp:
             spool = Spool(Path(temp) / "spool", b"test-key-" * 4)
