@@ -156,9 +156,23 @@ test.describe("Markdown drafts", () => {
       await expect(
         studio.getByText("Borrador Markdown guardado automáticamente.")
       ).toBeVisible();
+      const reordered = await database.proposalSection.findMany({
+        orderBy: { position: "asc" },
+        where: { revisionId: revision.id }
+      });
+      expect(reordered.map(({ position }) => position)).toEqual(
+        reordered.map((_, index) => index + 1)
+      );
+      expect(reordered.slice(0, 2).map(({ sourceId }) => sourceId)).toEqual([
+        "context",
+        "scope"
+      ]);
       expect(
-        await database.proposalSection.findUnique({ where: { id: archivedSection.id } })
-      ).toMatchObject({ isIncluded: false, position: 3, removedAt: expect.any(Date) });
+        reordered.slice(2).find(({ id }) => id === archivedSection.id)
+      ).toMatchObject({
+        isIncluded: false,
+        removedAt: expect.any(Date)
+      });
 
       await page.reload({ waitUntil: "domcontentloaded" });
       const history = page.getByTestId("markdown-history-panel");
