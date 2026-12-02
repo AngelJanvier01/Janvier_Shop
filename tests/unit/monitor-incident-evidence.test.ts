@@ -57,6 +57,10 @@ describe("incident evidence classification", () => {
     expect(classifyIncident({ ...incident, containerId: null }, [oom]).confidence).toBe(
       "UNKNOWN"
     );
+    expect(
+      classifyIncident(incident, [{ ...oom, observedAt: "2026-12-01T22:09:02" }])
+        .confidence
+    ).toBe("UNKNOWN");
   });
 });
 describe("memory pressure", () => {

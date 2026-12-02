@@ -23,18 +23,26 @@ export type Diagnosis = {
   evidence: OomEvidence | null;
 };
 
+function parseInstant(value: string): number {
+  // An offset or Z is required; otherwise Date.parse uses local time.
+  if (!/T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.test(value)) {
+    return Number.NaN;
+  }
+  return Date.parse(value);
+}
+
 /** A code 137 or HTTP error alone never establishes OOM or a root cause. */
 export function classifyIncident(
   context: IncidentContext,
   evidence: readonly OomEvidence[]
 ): Diagnosis {
-  const start = Date.parse(context.start);
-  const end = Date.parse(context.end);
+  const start = parseInstant(context.start);
+  const end = parseInstant(context.end);
   const validWindow = Number.isFinite(start) && Number.isFinite(end) && start <= end;
   const match =
     validWindow && context.containerId && context.service
       ? evidence.find((item) => {
-          const time = Date.parse(item.observedAt);
+          const time = parseInstant(item.observedAt);
           return (
             item.kind === "OOM" &&
             ["KERNEL", "CGROUP", "DOCKER"].includes(item.source) &&

@@ -3,3 +3,5 @@
 *.sh text eol=lf
 *.service text eol=lf
 *.timer text eol=lf
+# Preserve the existing Ubuntu migration checksum across platforms.
+prisma/migrations/20261106190000_operations_monitor_alert/migration.sql text eol=lf
