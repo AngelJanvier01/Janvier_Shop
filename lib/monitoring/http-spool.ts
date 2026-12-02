@@ -23,6 +23,21 @@ async function directory(root: string) {
   if (!stat.isDirectory() || stat.isSymbolicLink() ||
       (process.platform !== "win32" && (stat.mode & 0o077) !== 0))
     throw new Error("HTTP spool must be a private directory");
+  // A process killed between publication and unlink can leave a temporary link.
+  // This spool permits one writer; never remove recent or unexpected files.
+  let removed = false;
+  for (const name of await readdir(root)) {
+    if (!/^\.tmp-[a-f0-9]{32}$/.test(name)) continue;
+    const path = join(root, name);
+    try {
+      const file = await lstat(path);
+      if (file.isFile() && !file.isSymbolicLink() && Date.now() - file.mtimeMs > 3_600_000) {
+        await unlink(path);
+        removed = true;
+      }
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  }
+  if (removed) await syncDirectory(root);
 }
 
 async function syncDirectory(root: string) {

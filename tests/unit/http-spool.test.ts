@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -55,6 +55,21 @@ describe("durable HTTP observations", () => {
       await consumeHttpSpool(root, key, async () => {}, async (_id, start) => { gaps.push(start); }, resumedAt);
       expect(gaps).toEqual([recovered.observedAt]);
       expect(await readdir(root)).not.toContain("coverage-gap.pending");
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("removes only stale temporary files left by an interrupted writer", async () => {
+    const root = await mkdtemp(join(tmpdir(), "janvier-http-"));
+    try {
+      const stale = ".tmp-" + "a".repeat(32);
+      const recent = ".tmp-" + "b".repeat(32);
+      await writeFile(join(root, stale), "stale");
+      await writeFile(join(root, recent), "recent");
+      const old = new Date(Date.now() - 7_200_000);
+      await utimes(join(root, stale), old, old);
+      await appendHttpObservation(root, key, failed);
+      expect(await readdir(root)).not.toContain(stale);
+      expect(await readdir(root)).toContain(recent);
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 });
