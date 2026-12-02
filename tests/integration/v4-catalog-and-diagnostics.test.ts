@@ -189,7 +189,7 @@ describe.skipIf(!fixtureDatabase)("V4 on a disposable PostgreSQL", () => {
       expect((await updated()).count).toBe(2002);
       const oldTimes: number[] = [];
       const newTimes: number[] = [];
-      for (let trial = 0; trial < 7; trial++) {
+      for (let trial = 0; trial < 20; trial++) {
         const start = performance.now();
         await old();
         const intermediate = performance.now();
@@ -197,13 +197,20 @@ describe.skipIf(!fixtureDatabase)("V4 on a disposable PostgreSQL", () => {
         oldTimes.push(intermediate - start);
         newTimes.push(performance.now() - intermediate);
       }
-      const median = (times: number[]) => times.sort((a, b) => a - b)[3]!.toFixed(2);
+      const summarize = (times: number[]) => {
+        const ordered = [...times].sort((a, b) => a - b);
+        return [0.5, 0.95]
+          .map((percentile) =>
+            ordered[Math.ceil(ordered.length * percentile) - 1]!.toFixed(2)
+          )
+          .join(" / ");
+      };
       console.info(
-        "PostgreSQL local, 4,000 filas sintéticas: anterior " +
-          median(oldTimes) +
+        "PostgreSQL local, 4,000 filas sintéticas, 20 repeticiones. p50/p95 anterior " +
+          summarize(oldTimes) +
           " ms, V4 " +
-          median(newTimes) +
-          " ms, mediana de 7."
+          summarize(newTimes) +
+          " ms."
       );
     } finally {
       await database.product.deleteMany({ where: { category: unique } });
