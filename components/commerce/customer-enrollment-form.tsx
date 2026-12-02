@@ -39,9 +39,7 @@ export function CustomerEnrollmentForm() {
   const [error, setError] = useState("");
   const [isBusiness, setIsBusiness] = useState(true);
   const [requiresInvoice, setRequiresInvoice] = useState(true);
-  const [submissionResult, setSubmissionResult] = useState<
-    "verification-queued" | "received" | null
-  >(null);
+  const [submissionReceived, setSubmissionReceived] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [step, setStep] = useState(0);
   const [termsAccepted, setTermsAccepted] = useState(false);
@@ -102,7 +100,6 @@ export function CustomerEnrollmentForm() {
       });
       const responsePayload = (await response.json().catch(() => null)) as {
         error?: string;
-        verificationQueued?: boolean;
       } | null;
       if (!response.ok) {
         const payload = responsePayload as {
@@ -112,9 +109,7 @@ export function CustomerEnrollmentForm() {
         return;
       }
 
-      setSubmissionResult(
-        responsePayload?.verificationQueued ? "verification-queued" : "received"
-      );
+      setSubmissionReceived(true);
     } catch {
       setError("No fue posible conectar con el registro comercial.");
     } finally {
@@ -122,30 +117,16 @@ export function CustomerEnrollmentForm() {
     }
   }
 
-  if (submissionResult) {
+  if (submissionReceived) {
     return (
       <section aria-live="polite" className={styles.confirmation}>
-        {submissionResult === "verification-queued" ? (
-          <>
-            <p>VERIFICACIÓN ENVIADA</p>
-            <h2>Revisa tu correo.</h2>
-            <span>
-              Cuando confirmes tu dirección, revisaremos tu perfil comercial antes de
-              activar el acceso a la plataforma.
-            </span>
-            <small>01 / CORREO, 02 / REVISIÓN, 03 / ACCESO.</small>
-          </>
-        ) : (
-          <>
-            <p>SOLICITUD RECIBIDA</p>
-            <h2>Ya la tenemos.</h2>
-            <span>
-              Guardamos tu solicitud correctamente. Te contactaremos para confirmar el
-              correo y continuar con la activación de tu cuenta.
-            </span>
-            <small>01 / SOLICITUD, 02 / CONTACTO, 03 / ACCESO.</small>
-          </>
-        )}
+        <p>SOLICITUD RECIBIDA</p>
+        <h2>Revisa tu correo.</h2>
+        <span>
+          Si tu solicitud requiere confirmación, te enviaremos los pasos para continuar.
+          Si ya tienes acceso, puedes iniciar sesión.
+        </span>
+        <small>01 / SOLICITUD, 02 / REVISIÓN, 03 / ACCESO.</small>
       </section>
     );
   }

@@ -4,10 +4,12 @@ import { NextResponse } from "next/server";
 import { getCurrentCustomer } from "@/lib/auth/current-customer";
 import {
   removeStoredSpeiDocument,
+  speiProofMaxBytes,
   storeSpeiProof,
-  validateSpeiProof
+  validateSpeiProofFile
 } from "@/lib/commerce/spei-documents";
 import { database } from "@/lib/database";
+import { readBoundedFormData, RequestBodyTooLarge } from "@/lib/security/request-body";
 import {
   assertRequestRate,
   assertSameOriginMutation
@@ -40,7 +42,20 @@ export async function POST(request: Request, { params }: SpeiProofRouteProps) {
   );
   if (rateError) return rateError;
   const { reference } = await params;
-  const form = await request.formData().catch(() => null);
+  let form: FormData;
+  try {
+    form = await readBoundedFormData(request, speiProofMaxBytes + 64 * 1024);
+  } catch (error) {
+    const tooLarge = error instanceof RequestBodyTooLarge;
+    return NextResponse.json(
+      {
+        error: tooLarge
+          ? "El comprobante supera el tamaño permitido."
+          : "Formulario inválido."
+      },
+      { status: tooLarge ? 413 : 400 }
+    );
+  }
   const file = form ? fileFromFormData(form.get("proof")) : null;
   if (!file)
     return NextResponse.json(
@@ -49,11 +64,7 @@ export async function POST(request: Request, { params }: SpeiProofRouteProps) {
     );
   let document;
   try {
-    document = validateSpeiProof({
-      bytes: new Uint8Array(await file.arrayBuffer()),
-      declaredMimeType: file.type,
-      originalFileName: file.name
-    });
+    document = await validateSpeiProofFile(file);
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "El comprobante no es válido." },
@@ -77,7 +88,7 @@ export async function POST(request: Request, { params }: SpeiProofRouteProps) {
   }
   let stored: Awaited<ReturnType<typeof storeSpeiProof>> | null = null;
   try {
-    stored = await storeSpeiProof({ document, quoteId: quote.id });
+    stored = await storeSpeiProof({ document, file, quoteId: quote.id });
     await database.commerceSpeiPaymentProof.create({
       data: {
         mimeType: stored.mimeType,

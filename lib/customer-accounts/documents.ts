@@ -2,6 +2,10 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
 
+import { fileChunks } from "@/lib/security/request-body";
+
+export const customerDocumentMaxBytes = 8_000_000;
+
 const extensions: Record<string, string> = {
   "application/pdf": "pdf",
   "image/jpeg": "jpg",
@@ -76,25 +80,35 @@ export function customerDocumentPath(storageKey: string) {
   return assertStoragePath(join(storageRoot(), storageKey));
 }
 
+export async function isValidCustomerDocument(file: File) {
+  const extension = customerDocumentExtension(file.type);
+  if (!extension || file.size < 1 || file.size > customerDocumentMaxBytes) return false;
+  const allowedExtensions = extension === "jpg" ? ["jpg", "jpeg"] : [extension];
+  if (!allowedExtensions.includes(extname(file.name).slice(1).toLowerCase()))
+    return false;
+  return isValidCustomerDocumentContent(
+    file.type,
+    Buffer.from(await file.slice(0, 8).arrayBuffer())
+  );
+}
+
 export async function writeCustomerEnrollmentDocument(input: {
   accountId: string;
-  contentType: string;
-  contents: Buffer;
-  filename: string;
+  file: File;
 }) {
-  const extension = customerDocumentExtension(input.contentType);
+  const extension = customerDocumentExtension(input.file.type);
   if (!extension) throw new Error("CUSTOMER_DOCUMENT_TYPE_INVALID");
   const storageKey = join(input.accountId, `${randomUUID()}.${extension}`);
   const target = customerDocumentPath(storageKey);
   await mkdir(dirname(target), { recursive: true });
   const temporary = `${target}.${process.pid}.${Date.now()}.tmp`;
   try {
-    await writeFile(temporary, input.contents, { flag: "wx", mode: 0o640 });
+    await writeFile(temporary, fileChunks(input.file), { flag: "wx", mode: 0o640 });
     await rename(temporary, target);
   } finally {
     await rm(temporary, { force: true }).catch(() => undefined);
   }
-  return { filename: safeFilename(input.filename), storageKey };
+  return { filename: safeFilename(input.file.name), storageKey };
 }
 
 export function readCustomerEnrollmentDocument(storageKey: string) {

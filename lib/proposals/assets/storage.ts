@@ -14,6 +14,11 @@ export interface ProposalAssetStorage {
   exists(storageKey: string): Promise<boolean>;
   open(storageKey: string): Promise<Readable>;
   put(input: PutPrivateAssetInput): Promise<StoredPrivateAsset>;
+  putStream(input: {
+    chunks: AsyncIterable<Uint8Array>;
+    sizeBytes: number;
+    storageKey: string;
+  }): Promise<StoredPrivateAsset>;
 }
 
 export class PrivateAssetStorageError extends Error {}
@@ -45,6 +50,26 @@ export class LocalPrivateAssetStorage implements ProposalAssetStorage {
   }
 
   async put({ bytes, storageKey }: PutPrivateAssetInput): Promise<StoredPrivateAsset> {
+    return this.writeContents(storageKey, bytes, bytes.byteLength);
+  }
+
+  async putStream({
+    chunks,
+    sizeBytes,
+    storageKey
+  }: {
+    chunks: AsyncIterable<Uint8Array>;
+    sizeBytes: number;
+    storageKey: string;
+  }): Promise<StoredPrivateAsset> {
+    return this.writeContents(storageKey, chunks, sizeBytes);
+  }
+
+  private async writeContents(
+    storageKey: string,
+    contents: Uint8Array | AsyncIterable<Uint8Array>,
+    sizeBytes: number
+  ) {
     const target = this.resolve(storageKey);
     await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
     if (await this.exists(storageKey)) {
@@ -52,7 +77,7 @@ export class LocalPrivateAssetStorage implements ProposalAssetStorage {
     }
     const temporary = `${target}.tmp-${randomUUID()}`;
     try {
-      await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
+      await writeFile(temporary, contents, { flag: "wx", mode: 0o600 });
       await chmod(temporary, 0o600);
       await rename(temporary, target);
       if (!(await this.exists(storageKey))) {
@@ -60,7 +85,7 @@ export class LocalPrivateAssetStorage implements ProposalAssetStorage {
           "El blob no quedó disponible después de escribirlo."
         );
       }
-      return { sizeBytes: bytes.byteLength, storageKey };
+      return { sizeBytes, storageKey };
     } catch (error) {
       await rm(temporary, { force: true }).catch(() => undefined);
       throw error;

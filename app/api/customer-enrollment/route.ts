@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 
 import {
   createCustomerEnrollment,
@@ -8,16 +8,27 @@ import {
   verificationEmailDeliveryIsConfigured
 } from "@/lib/customer-accounts/enrollment";
 import {
-  customerDocumentExtension,
-  isValidCustomerDocumentContent,
+  customerDocumentMaxBytes,
+  isValidCustomerDocument,
   removeCustomerEnrollmentDocument,
   writeCustomerEnrollmentDocument
 } from "@/lib/customer-accounts/documents";
 import { database } from "@/lib/database";
 import {
+  readBoundedFormData,
+  readBoundedJson,
+  RequestBodyTooLarge
+} from "@/lib/security/request-body";
+import {
   assertRequestRate,
   assertSameOriginMutation
 } from "@/lib/security/request-guard";
+
+const accepted = () =>
+  NextResponse.json(
+    { ok: true },
+    { status: 202, headers: { "Cache-Control": "no-store" } }
+  );
 
 export async function POST(request: Request) {
   const originError = assertSameOriginMutation(request);
@@ -25,11 +36,38 @@ export async function POST(request: Request) {
     return originError;
   }
 
-  const isMultipart = request.headers
-    .get("content-type")
-    ?.toLowerCase()
-    .startsWith("multipart/form-data");
-  const formData = isMultipart ? await request.formData().catch(() => null) : null;
+  const ingressLimit = await assertRequestRate(
+    request,
+    "public",
+    "enrollment-ingress",
+    60
+  );
+  if (ingressLimit) return ingressLimit;
+  const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
+  let formData: FormData | null = null;
+  let json: unknown = null;
+  try {
+    if (contentType.startsWith("multipart/form-data")) {
+      formData = await readBoundedFormData(request, customerDocumentMaxBytes + 64 * 1024);
+    } else if (contentType.startsWith("application/json")) {
+      json = await readBoundedJson(request, 32 * 1024);
+    } else {
+      return NextResponse.json(
+        { error: "Formato de solicitud inválido." },
+        { status: 415 }
+      );
+    }
+  } catch (error) {
+    const tooLarge = error instanceof RequestBodyTooLarge;
+    return NextResponse.json(
+      {
+        error: tooLarge
+          ? "La solicitud supera el tamaño permitido."
+          : "No pudimos leer la solicitud."
+      },
+      { status: tooLarge ? 413 : 400 }
+    );
+  }
   const document = formData?.get("taxCertificate");
   const payload: unknown = formData
     ? {
@@ -47,7 +85,7 @@ export async function POST(request: Request) {
         termsAccepted: formData.get("termsAccepted") === "true",
         website: String(formData.get("website") ?? "")
       }
-    : await request.json().catch(() => null);
+    : json;
   const parsed = customerEnrollmentInput.safeParse(payload);
   if (!parsed.success) {
     return NextResponse.json(
@@ -63,24 +101,27 @@ export async function POST(request: Request) {
     typeof botPayload?.website === "string" && botPayload.website.trim();
   if (honeypotFilled || !Number.isFinite(openedAt) || Date.now() - openedAt < 1_200) {
     // Do not help automated clients distinguish a trap from a valid submission.
-    return NextResponse.json({ ok: true });
+    return accepted();
   }
 
-  const isTaxCertificate = document instanceof File;
-  if (!parsed.data.isBusiness && parsed.data.requiresInvoice) {
-    if (
-      !isTaxCertificate ||
-      !customerDocumentExtension(document.type) ||
-      document.size > 8_000_000
-    ) {
-      return NextResponse.json(
-        {
-          error:
-            "Adjunta tu Constancia de Situación Fiscal en PDF, JPG o PNG (máximo 8 MB)."
-        },
-        { status: 400 }
-      );
-    }
+  const needsTaxCertificate = !parsed.data.isBusiness && parsed.data.requiresInvoice;
+  if (
+    needsTaxCertificate &&
+    (!(document instanceof File) || !(await isValidCustomerDocument(document)))
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          "Adjunta tu Constancia de Situación Fiscal en PDF, JPG o PNG (máximo 8 MB)."
+      },
+      { status: 400 }
+    );
+  }
+  if (!needsTaxCertificate && document !== null && document !== undefined) {
+    return NextResponse.json(
+      { error: "Este perfil no requiere adjuntar una constancia fiscal." },
+      { status: 400 }
+    );
   }
 
   const email = parsed.data.email.toLowerCase();
@@ -95,41 +136,25 @@ export async function POST(request: Request) {
     return rateError;
   }
 
-  const verificationDeliveryConfigured = await verificationEmailDeliveryIsConfigured();
-
   const enrollment = await createCustomerEnrollment(parsed.data);
-  if (!enrollment) {
-    return NextResponse.json({ ok: true, verificationQueued: false });
-  }
+  if (!enrollment) return accepted();
 
-  if (isTaxCertificate) {
+  if (document instanceof File) {
     if (!enrollment.accountId) {
       return NextResponse.json(
         { error: "No fue posible resguardar tu documento." },
         { status: 500 }
       );
     }
-    const contents = Buffer.from(await document.arrayBuffer());
-    if (!isValidCustomerDocumentContent(document.type, contents)) {
-      return NextResponse.json(
-        {
-          error:
-            "El archivo no coincide con el formato indicado. Intenta con tu CSF original."
-        },
-        { status: 400 }
-      );
-    }
     const stored = await writeCustomerEnrollmentDocument({
       accountId: enrollment.accountId,
-      contentType: document.type,
-      contents,
-      filename: document.name
+      file: document
     });
     try {
       await database.customerEnrollmentDocument.create({
         data: {
           accountId: enrollment.accountId,
-          bytes: contents.byteLength,
+          bytes: document.size,
           contentType: document.type,
           filename: stored.filename,
           storageKey: stored.storageKey
@@ -141,25 +166,21 @@ export async function POST(request: Request) {
     }
   }
 
-  if (!verificationDeliveryConfigured) {
+  after(async () => {
+    if (!(await verificationEmailDeliveryIsConfigured())) {
+      await markCustomerVerificationDelivery(
+        enrollment.verificationId,
+        "FAILED",
+        "delivery-not-configured"
+      );
+      return;
+    }
+    const delivery = await sendCustomerVerificationEmail(enrollment);
     await markCustomerVerificationDelivery(
       enrollment.verificationId,
-      "FAILED",
-      "delivery-not-configured"
+      delivery.error ? "FAILED" : "QUEUED",
+      delivery.error ?? undefined
     );
-    return NextResponse.json({ ok: true, verificationQueued: false }, { status: 202 });
-  }
-
-  const delivery = await sendCustomerVerificationEmail(enrollment);
-  if (delivery.error) {
-    await markCustomerVerificationDelivery(
-      enrollment.verificationId,
-      "FAILED",
-      delivery.error
-    );
-    return NextResponse.json({ ok: true, verificationQueued: false }, { status: 202 });
-  }
-
-  await markCustomerVerificationDelivery(enrollment.verificationId, "QUEUED");
-  return NextResponse.json({ ok: true, verificationQueued: true });
+  });
+  return accepted();
 }

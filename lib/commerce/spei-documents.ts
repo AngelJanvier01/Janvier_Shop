@@ -1,20 +1,20 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { database } from "@/lib/database";
 import { getProposalAssetStorage } from "@/lib/proposals/assets/storage";
+import { fileChunks } from "@/lib/security/request-body";
 
 import { createSpeiQuotePdf, type SpeiQuoteDocument } from "./spei-quote-pdf";
 import { sha256 } from "./payment-core";
 
 export const speiProofMaxBytes = 10 * 1024 * 1024;
 
-type StoredSpeiDocument = {
+type SpeiProofMetadata = {
   mimeType: "application/pdf" | "image/jpeg" | "image/png";
   originalFileName: string;
   sizeBytes: number;
-  bytes: Uint8Array;
 };
 
 function documentKey(quoteId: string) {
@@ -58,14 +58,15 @@ function detectsJpeg(bytes: Uint8Array) {
   return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
 }
 
-export function validateSpeiProof(input: {
+function validateSpeiProofMetadata(input: {
   bytes: Uint8Array;
   declaredMimeType: string;
   originalFileName: string;
-}): StoredSpeiDocument {
+  sizeBytes: number;
+}): SpeiProofMetadata {
   const name = cleanFileName(input.originalFileName);
   const declared = input.declaredMimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  if (!input.bytes.length || input.bytes.length > speiProofMaxBytes) {
+  if (input.sizeBytes < 1 || input.sizeBytes > speiProofMaxBytes) {
     throw new Error("El comprobante debe pesar entre 1 byte y 10 MB.");
   }
   const detected = detectsPdf(input.bytes)
@@ -85,23 +86,54 @@ export function validateSpeiProof(input: {
     );
   }
   return {
-    bytes: input.bytes,
     mimeType: detected,
     originalFileName: name,
-    sizeBytes: input.bytes.byteLength
+    sizeBytes: input.sizeBytes
   };
+}
+
+export function validateSpeiProof(input: {
+  bytes: Uint8Array;
+  declaredMimeType: string;
+  originalFileName: string;
+}) {
+  return {
+    ...validateSpeiProofMetadata({ ...input, sizeBytes: input.bytes.byteLength }),
+    bytes: input.bytes
+  };
+}
+
+export async function validateSpeiProofFile(file: File) {
+  return validateSpeiProofMetadata({
+    bytes: new Uint8Array(await file.slice(0, 8).arrayBuffer()),
+    declaredMimeType: file.type,
+    originalFileName: file.name,
+    sizeBytes: file.size
+  });
 }
 
 export async function storeSpeiProof(input: {
   quoteId: string;
-  document: StoredSpeiDocument;
+  document: SpeiProofMetadata;
+  file: File;
 }) {
   const storage = getProposalAssetStorage();
   const storageKey = proofKey(input.quoteId);
-  await storage.put({ bytes: input.document.bytes, storageKey });
+  const hash = createHash("sha256");
+  async function* hashChunks() {
+    for await (const chunk of fileChunks(input.file)) {
+      hash.update(chunk);
+      yield chunk;
+    }
+  }
+  await storage.putStream({
+    chunks: hashChunks(),
+    sizeBytes: input.document.sizeBytes,
+    storageKey
+  });
   return {
     ...input.document,
-    sha256: sha256(input.document.bytes),
+    sha256: hash.digest("hex"),
     storageKey
   };
 }
