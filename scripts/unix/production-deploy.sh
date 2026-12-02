@@ -147,13 +147,14 @@ if [[ "$(env_value MAIL_ENABLED)" == "true" ]]; then
 fi
 
 compose=(docker compose --env-file "${ENV_FILE}" -f "${ROOT}/compose.production.yaml")
+source "${ROOT}/scripts/unix/production-backup-location.sh"
+backup_root="$(production_backup_location "${ROOT}" "${JANVIER_BACKUP_ROOT:-$(dirname -- "${ROOT}")/janvier-backups}/pre-deploy")"
 "${compose[@]}" config -q
 "${compose[@]}" up -d database
 
 if [[ -n "$("${compose[@]}" ps -q web)" ]]; then
-  bash "${ROOT}/scripts/unix/production-backup.sh" "${ROOT}/backups/pre-deploy"
+  bash "${ROOT}/scripts/unix/production-backup.sh" "${backup_root}"
 else
-  backup_root="${ROOT}/backups/pre-deploy"
   mkdir -p "${backup_root}"
   chmod 700 "${backup_root}"
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"

@@ -21,9 +21,16 @@ ENV NEXT_PUBLIC_GOOGLE_ANALYTICS_ID=${NEXT_PUBLIC_GOOGLE_ANALYTICS_ID}
 ENV NEXT_PUBLIC_GOOGLE_TAG_MANAGER_ID=${NEXT_PUBLIC_GOOGLE_TAG_MANAGER_ID}
 ENV NEXT_PUBLIC_SITE_URL=${NEXT_PUBLIC_SITE_URL}
 ENV SEARCH_INDEXING_DISABLED=${SEARCH_INDEXING_DISABLED}
-COPY . .
-# Fail closed if a future .dockerignore regression puts runtime secrets in the
-# build context. Example files remain allowed.
+# Copy the application inputs explicitly. Operations inherits this same
+# allowlist rather than copying the repository or runtime volume contents.
+COPY next.config.ts next-env.d.ts prisma.config.ts proxy.ts tsconfig.json ./
+COPY app/ ./app/
+COPY components/ ./components/
+COPY lib/ ./lib/
+COPY public/ ./public/
+COPY styles/ ./styles/
+COPY prisma/ ./prisma/
+COPY scripts/ ./scripts/
 RUN test ! -e .env && test ! -e .env.production
 # Prisma only needs a syntactically valid URL while generating its client. The
 # real database URL is injected at runtime by compose, never baked into image.

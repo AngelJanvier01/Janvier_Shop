@@ -5,7 +5,8 @@ umask 077
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENV_FILE="${ROOT}/.env.production"
-BACKUP_ROOT="${1:-${ROOT}/backups/production}"
+source "${ROOT}/scripts/unix/production-backup-location.sh"
+BACKUP_ROOT="$(production_backup_location "${ROOT}" "${1:-${JANVIER_BACKUP_ROOT:-$(dirname -- "${ROOT}")/janvier-backups}/production}")"
 
 [[ -f "${ENV_FILE}" ]] || { echo "Falta .env.production." >&2; exit 1; }
 mkdir -p "${BACKUP_ROOT}"
