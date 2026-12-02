@@ -60,7 +60,7 @@ async function productionCompose(): Promise<ProductionCompose> {
     resolve(process.cwd(), "compose.production.yaml"),
     "utf8"
   );
-  return parse(source) as ProductionCompose;
+  return parse(source, { merge: true }) as ProductionCompose;
 }
 
 describe("production Next runtime cache mount", () => {
@@ -179,6 +179,9 @@ describe("production Next runtime cache mount", () => {
     expect(environment?.SICODD_BASE_URL).toBe("${SICODD_BASE_URL:-}");
     expect(environment?.SICODD_USERNAME).toBe("${SICODD_USERNAME:-}");
     expect(environment?.SICODD_ADMIN_PASSWORD).toBe("${SICODD_ADMIN_PASSWORD:-}");
+    expect(environment?.TURNSTILE_MODE).toBe("${TURNSTILE_MODE:-off}");
+    expect(environment?.TURNSTILE_SECRET_KEY).toBe("${TURNSTILE_SECRET_KEY:-}");
+    expect(compose.services.migrate.environment?.TURNSTILE_SECRET_KEY).toBeUndefined();
 
     const emailWorker = compose.services["email-worker"];
     expect(emailWorker.read_only).toBe(true);
