@@ -72,7 +72,10 @@ export async function queueDailyOperationsReport(date = new Date()) {
   const periodRange = previousReportPeriod(date, configuration.timeZone);
   const [diagnostics, proposals, views, visits] = await Promise.all([
     database.diagnosticRequest.count({
-      where: { createdAt: { gte: periodRange.since, lt: periodRange.until } }
+      where: {
+        createdAt: { gte: periodRange.since, lt: periodRange.until },
+        status: { not: "SPAM" }
+      }
     }),
     database.proposal.count({
       where: { createdAt: { gte: periodRange.since, lt: periodRange.until } }

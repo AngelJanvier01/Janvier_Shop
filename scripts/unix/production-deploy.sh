@@ -38,6 +38,25 @@ require_value() {
   fi
 }
 
+turnstile_mode="$(env_value TURNSTILE_MODE)"
+case "${turnstile_mode:-off}" in
+  off) ;;
+  required)
+    for key in TURNSTILE_SITE_KEY TURNSTILE_SECRET_KEY; do
+      key_value="$(env_value "${key}")"
+      if ! [[ "${key_value}" =~ ^[a-zA-Z0-9_-]{20,128}$ ]] || [[ "${key_value}" == *000000000000000* ]]; then
+        echo "${key} requiere una clave real del widget de producción." >&2
+        exit 1
+      fi
+    done
+    [[ "$(env_value TURNSTILE_HOSTNAME)" =~ ^[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*$ ]] || {
+      echo "TURNSTILE_HOSTNAME requiere el dominio del widget, sin esquema ni ruta." >&2
+      exit 1
+    }
+    ;;
+  *) echo "TURNSTILE_MODE debe ser off o required." >&2; exit 1 ;;
+esac
+
 mode="$(stat -c '%a' "${ENV_FILE}")"
 if (( (8#${mode} & 077) != 0 )); then
   echo ".env.production debe tener permisos 600 (actual: ${mode})." >&2

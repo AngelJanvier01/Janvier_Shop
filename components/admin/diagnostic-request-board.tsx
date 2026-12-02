@@ -5,6 +5,7 @@ import { useActionState, useMemo, useState } from "react";
 
 import {
   createProposalFromDiagnosticRequest,
+  setDiagnosticQuarantine,
   updateDiagnosticRequest
 } from "@/app/(admin)/admin/diagnosticos/actions";
 
@@ -21,11 +22,13 @@ type DiagnosticRequestItem = {
   privateNotes: string | null;
   proposalId: string | null;
   service: string;
-  status: "NEW" | "CONTACTED" | "QUALIFIED" | "PROPOSAL" | "WON" | "LOST" | "ARCHIVED";
+  spamReason: string | null;
+  status:
+    "NEW" | "CONTACTED" | "QUALIFIED" | "PROPOSAL" | "WON" | "LOST" | "ARCHIVED" | "SPAM";
   timeline: string | null;
 };
 
-const statusLabels: Record<DiagnosticRequestItem["status"], string> = {
+const statusLabels: Record<Exclude<DiagnosticRequestItem["status"], "SPAM">, string> = {
   ARCHIVED: "Archivado",
   CONTACTED: "Contactado",
   LOST: "No continuó",
@@ -35,12 +38,23 @@ const statusLabels: Record<DiagnosticRequestItem["status"], string> = {
   WON: "Ganado"
 };
 
-function RequestCard({ request }: { request: DiagnosticRequestItem }) {
+function RequestCard({
+  request,
+  canQuarantine
+}: {
+  request: DiagnosticRequestItem;
+  canQuarantine: boolean;
+}) {
   const updateAction = updateDiagnosticRequest.bind(null, request.id);
   const proposalAction = createProposalFromDiagnosticRequest.bind(null, request.id);
   const [updateState, updateFormAction, isUpdating] = useActionState(updateAction, {});
   const [proposalState, proposalFormAction, isCreatingProposal] = useActionState(
     proposalAction,
+    {}
+  );
+  const inSpam = request.status === "SPAM";
+  const [spamState, spamAction, isMoving] = useActionState(
+    setDiagnosticQuarantine.bind(null, request.id, inSpam),
     {}
   );
 
@@ -77,68 +91,97 @@ function RequestCard({ request }: { request: DiagnosticRequestItem }) {
       </dl>
       <p className={styles.message}>{request.message}</p>
       <div className={styles.forms}>
-        <form action={updateFormAction}>
-          <label>
-            <span>ESTADO</span>
-            <select defaultValue={request.status} name="status">
-              {Object.entries(statusLabels).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            <span>NOTAS INTERNAS</span>
-            <textarea
-              defaultValue={request.privateNotes ?? ""}
-              name="privateNotes"
-              rows={3}
-            />
-          </label>
-          <button disabled={isUpdating} type="submit">
-            {isUpdating ? "Guardando…" : "Guardar seguimiento"}
-          </button>
-          {updateState.error ? <p className={styles.error}>{updateState.error}</p> : null}
-          {updateState.success ? (
-            <p className={styles.success}>{updateState.success}</p>
-          ) : null}
-        </form>
-        <form action={proposalFormAction}>
-          {request.proposalId || proposalState.proposalId ? (
-            <Link
-              href={`/admin/propuestas/${proposalState.proposalId ?? request.proposalId}`}
-            >
-              Abrir borrador vinculado
-            </Link>
-          ) : (
-            <button
-              disabled={
-                isCreatingProposal ||
-                request.status === "LOST" ||
-                request.status === "ARCHIVED"
-              }
-              type="submit"
-            >
-              {isCreatingProposal ? "Creando borrador…" : "Crear propuesta"}
+        {inSpam ? (
+          <p>
+            {request.spamReason === "HONEYPOT"
+              ? "Detección automática del formulario"
+              : "Clasificación administrativa"}
+          </p>
+        ) : (
+          <>
+            <form action={updateFormAction}>
+              <label>
+                <span>ESTADO</span>
+                <select defaultValue={request.status} name="status">
+                  {Object.entries(statusLabels).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <span>NOTAS INTERNAS</span>
+                <textarea
+                  defaultValue={request.privateNotes ?? ""}
+                  name="privateNotes"
+                  rows={3}
+                />
+              </label>
+              <button disabled={isUpdating} type="submit">
+                {isUpdating ? "Guardando…" : "Guardar seguimiento"}
+              </button>
+              {updateState.error ? (
+                <p className={styles.error}>{updateState.error}</p>
+              ) : null}
+              {updateState.success ? (
+                <p className={styles.success}>{updateState.success}</p>
+              ) : null}
+            </form>
+            <form action={proposalFormAction}>
+              {request.proposalId || proposalState.proposalId ? (
+                <Link
+                  href={`/admin/propuestas/${proposalState.proposalId ?? request.proposalId}`}
+                >
+                  Abrir borrador vinculado
+                </Link>
+              ) : (
+                <button
+                  disabled={
+                    isCreatingProposal ||
+                    request.status === "LOST" ||
+                    request.status === "ARCHIVED"
+                  }
+                  type="submit"
+                >
+                  {isCreatingProposal ? "Creando borrador…" : "Crear propuesta"}
+                </button>
+              )}
+              {proposalState.error ? (
+                <p className={styles.error}>{proposalState.error}</p>
+              ) : null}
+              {proposalState.success ? (
+                <p className={styles.success}>{proposalState.success}</p>
+              ) : null}
+            </form>
+          </>
+        )}
+        {canQuarantine &&
+        (inSpam || (request.status === "NEW" && !request.proposalId)) ? (
+          <form action={spamAction}>
+            <button type="submit" disabled={isMoving}>
+              {inSpam ? "Restaurar solicitud" : "Mover a SPAM"}
             </button>
-          )}
-          {proposalState.error ? (
-            <p className={styles.error}>{proposalState.error}</p>
-          ) : null}
-          {proposalState.success ? (
-            <p className={styles.success}>{proposalState.success}</p>
-          ) : null}
-        </form>
+            {spamState.error ? (
+              <p role="alert" className={styles.error}>
+                {spamState.error}
+              </p>
+            ) : null}
+          </form>
+        ) : null}
       </div>
     </article>
   );
 }
 
 export function DiagnosticRequestBoard({
-  requests
+  requests,
+  canQuarantine,
+  spam
 }: {
   requests: DiagnosticRequestItem[];
+  canQuarantine: boolean;
+  spam: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<"ALL" | DiagnosticRequestItem["status"]>("ALL");
@@ -165,8 +208,9 @@ export function DiagnosticRequestBoard({
   if (!requests.length) {
     return (
       <section className={styles.empty}>
-        <h2>Aún no hay diagnósticos por revisar.</h2>
-        <p>Las solicitudes que entren desde contacto aparecerán aquí de forma privada.</p>
+        <h2>
+          {spam ? "La carpeta SPAM está vacía." : "Aún no hay diagnósticos por revisar."}
+        </h2>
       </section>
     );
   }
@@ -184,26 +228,28 @@ export function DiagnosticRequestBoard({
             value={query}
           />
         </label>
-        <label>
-          <span>ESTADO</span>
-          <select
-            aria-label="Filtrar por estado"
-            onChange={(event) => setStatus(event.target.value as typeof status)}
-            value={status}
-          >
-            <option value="ALL">Todos los estados</option>
-            {Object.entries(statusLabels).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
+        {!spam ? (
+          <label>
+            <span>ESTADO</span>
+            <select
+              aria-label="Filtrar por estado"
+              onChange={(event) => setStatus(event.target.value as typeof status)}
+              value={status}
+            >
+              <option value="ALL">Todos los estados</option>
+              {Object.entries(statusLabels).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <p>{filteredRequests.length} RESULTADOS</p>
       </div>
       <div className={styles.list}>
         {filteredRequests.map((request) => (
-          <RequestCard key={request.id} request={request} />
+          <RequestCard key={request.id} request={request} canQuarantine={canQuarantine} />
         ))}
         {!filteredRequests.length ? (
           <section className={styles.empty}>

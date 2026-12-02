@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type { EmailNotificationKind } from "@/app/generated/prisma/client";
+import type { EmailNotificationKind, Prisma } from "@/app/generated/prisma/client";
 import { database } from "@/lib/database";
 
 import { getEmailConfiguration } from "./config";
@@ -71,7 +71,10 @@ export async function queueRecipientEmail(input: QueueRecipientEmailInput) {
   return { dedupeKey: input.dedupeKey, queued: result.count };
 }
 
-export async function queueAdminEmail(input: QueueAdminEmailInput) {
+export async function queueAdminEmail(
+  input: QueueAdminEmailInput,
+  client: Pick<Prisma.TransactionClient, "emailOutbox"> = database
+) {
   const configuration = getEmailConfiguration();
   if (!configuration.isEnabled || !configuration.alertRecipients.length) {
     return { queued: 0 };
@@ -87,7 +90,7 @@ export async function queueAdminEmail(input: QueueAdminEmailInput) {
     tone: input.tone
   });
   const baseDedupeKey = input.dedupeKey ?? `${input.kind}:${randomUUID()}`;
-  const result = await database.emailOutbox.createMany({
+  const result = await client.emailOutbox.createMany({
     data: configuration.alertRecipients.map((recipient) => ({
       attachmentContentType: input.attachment?.contentType,
       attachmentData: attachmentBytes(input.attachment?.content),

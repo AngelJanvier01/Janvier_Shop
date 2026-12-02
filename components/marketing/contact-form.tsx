@@ -3,11 +3,23 @@
 import { useActionState, useEffect, useRef } from "react";
 
 import { submitDiagnosticRequest } from "@/app/contacto/actions";
+import type { DiagnosticAction } from "@/lib/diagnostics/turnstile";
+import { createWhatsAppUrl } from "@/components/layout/navigation";
+import { TurnstileChallenge } from "./turnstile-challenge";
 
 import styles from "./contact-form.module.css";
 
-export function ContactForm() {
-  const [state, formAction, isPending] = useActionState(submitDiagnosticRequest, {});
+export function ContactForm({
+  action,
+  siteKey
+}: {
+  action: DiagnosticAction;
+  siteKey: string | null;
+}) {
+  const [state, formAction, isPending] = useActionState(
+    submitDiagnosticRequest.bind(null, action),
+    {}
+  );
   const trackedSuccess = useRef<string | null>(null);
 
   useEffect(() => {
@@ -109,6 +121,9 @@ export function ContactForm() {
           </label>
         </div>
 
+        {siteKey ? (
+          <TurnstileChallenge action={action} siteKey={siteKey} submission={state} />
+        ) : null}
         <div className={styles.actions}>
           <button
             data-analytics="DIAGNOSTIC_SUBMIT"
@@ -126,10 +141,13 @@ export function ContactForm() {
           >
             {state.error ?? state.success ?? ""}
           </p>
-          {state.whatsappUrl ? (
+          {state.whatsappUrl || state.fallback || siteKey ? (
             <a
               data-analytics="DIAGNOSTIC_WHATSAPP"
-              href={state.whatsappUrl}
+              href={
+                state.whatsappUrl ??
+                createWhatsAppUrl("Hola, quisiera hacer una consulta.")
+              }
               rel="noreferrer"
               target="_blank"
             >

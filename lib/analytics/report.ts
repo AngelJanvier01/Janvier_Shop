@@ -8,7 +8,9 @@ function countBy(values: Array<string | null | undefined>) {
   }
   return [...counts.entries()]
     .map(([label, value]) => ({ label, value }))
-    .sort((left, right) => right.value - left.value || left.label.localeCompare(right.label))
+    .sort(
+      (left, right) => right.value - left.value || left.label.localeCompare(right.label)
+    )
     .slice(0, 8);
 }
 
@@ -34,13 +36,18 @@ export async function getWebAnalyticsReport(days = 30) {
       take: 50_000,
       where: { createdAt: { gte: since } }
     }),
-    database.diagnosticRequest.count({ where: { createdAt: { gte: sevenDaysAgo } } })
+    database.diagnosticRequest.count({
+      where: { createdAt: { gte: sevenDaysAgo }, status: { not: "SPAM" } }
+    })
   ]);
   const sevenDayEvents = events.filter((event) => event.createdAt >= sevenDaysAgo);
   const views = sevenDayEvents.filter((event) => event.eventType === "PAGE_VIEW");
   const callsToAction = sevenDayEvents.filter((event) => event.eventType !== "PAGE_VIEW");
   const sessions = new Set(views.map((event) => event.sessionHash));
-  const daily = new Map<string, { callsToAction: number; sessions: Set<string>; views: number }>();
+  const daily = new Map<
+    string,
+    { callsToAction: number; sessions: Set<string>; views: number }
+  >();
 
   for (let offset = 13; offset >= 0; offset -= 1) {
     const date = new Date(now);
@@ -61,7 +68,9 @@ export async function getWebAnalyticsReport(days = 30) {
   return {
     callsToAction: callsToAction.length,
     conversionRate:
-      sessions.size > 0 ? Math.round((diagnosticConversions / sessions.size) * 10_000) / 100 : 0,
+      sessions.size > 0
+        ? Math.round((diagnosticConversions / sessions.size) * 10_000) / 100
+        : 0,
     daily: [...daily.entries()].map(([date, value]) => ({
       callsToAction: value.callsToAction,
       date,

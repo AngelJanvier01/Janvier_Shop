@@ -325,7 +325,12 @@ services:
         condition: service_healthy
       customer-document-storage-init:
         condition: service_completed_successfully
-    environment: *janvier_environment
+    environment:
+      <<: *janvier_environment
+      TURNSTILE_MODE: ${TURNSTILE_MODE:-off}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      TURNSTILE_HOSTNAME: ${TURNSTILE_HOSTNAME:-}
     healthcheck:
       test:
         ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3001/api/health || exit 1"]

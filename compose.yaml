@@ -30,6 +30,10 @@ services:
         condition: service_healthy
     environment:
       AUTH_SECRET: ${AUTH_SECRET}
+      TURNSTILE_MODE: ${TURNSTILE_MODE:-off}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      TURNSTILE_HOSTNAME: ${TURNSTILE_HOSTNAME:-}
       APP_URL: ${APP_URL:-https://example.com}
       TRUST_PROXY_CLIENT_IP: ${TRUST_PROXY_CLIENT_IP:-false}
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@database:5432/${POSTGRES_DB}?schema=public

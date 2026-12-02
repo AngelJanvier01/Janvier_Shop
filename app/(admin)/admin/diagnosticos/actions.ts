@@ -4,8 +4,9 @@ import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
-import { requireCurrentAdmin } from "@/lib/auth/current-admin";
+import { requireCurrentAdmin, requireSettingsAdmin } from "@/lib/auth/current-admin";
 import { database } from "@/lib/database";
+import { queueDiagnosticAlert } from "@/lib/diagnostics/intake";
 
 const diagnosticStatuses = [
   "NEW",
@@ -67,7 +68,7 @@ export async function updateDiagnosticRequest(
 
   const now = new Date();
   const nextStatus = parsed.data.status;
-  await database.diagnosticRequest.update({
+  const updated = await database.diagnosticRequest.updateMany({
     data: {
       closedAt: ["WON", "LOST", "ARCHIVED"].includes(nextStatus) ? now : null,
       contactedAt:
@@ -84,11 +85,58 @@ export async function updateDiagnosticRequest(
           : undefined,
       status: nextStatus
     },
-    where: { id: current.id }
+    where: { id: current.id, status: { not: "SPAM" } }
   });
+  if (!updated.count)
+    return { error: "Restaura la solicitud desde SPAM antes de editarla." };
 
   invalidateDiagnostics();
   return { success: "Solicitud actualizada." };
+}
+
+export async function setDiagnosticQuarantine(
+  requestId: string,
+  restore: boolean,
+  _previousState: DiagnosticActionState
+): Promise<DiagnosticActionState> {
+  void _previousState;
+  const { admin } = await requireSettingsAdmin();
+  try {
+    const changed = await database.$transaction(async (transaction) => {
+      const result = await transaction.diagnosticRequest.updateMany({
+        where: {
+          id: requestId,
+          proposalId: null,
+          status: restore ? "SPAM" : "NEW"
+        },
+        data: {
+          status: restore ? "NEW" : "SPAM",
+          spamReason: restore ? null : "MANUAL"
+        }
+      });
+      if (!result.count) return false;
+      await transaction.adminAuditEvent.create({
+        data: {
+          userId: admin.id,
+          type: restore ? "DIAGNOSTIC_SPAM_RESTORED" : "DIAGNOSTIC_SPAM_CLASSIFIED",
+          metadata: { diagnosticRequestId: requestId }
+        }
+      });
+      if (restore) {
+        const request = await transaction.diagnosticRequest.findUniqueOrThrow({
+          where: { id: requestId }
+        });
+        await queueDiagnosticAlert(transaction, request);
+      }
+      return true;
+    });
+    if (!changed)
+      return { error: "La solicitud cambió de estado o ya tiene una propuesta." };
+  } catch {
+    return { error: "No pudimos guardar el cambio en la carpeta SPAM." };
+  }
+  invalidateDiagnostics();
+  return { success: restore ? "Solicitud restaurada." : "Solicitud movida a SPAM." };
 }
 
 export async function createProposalFromDiagnosticRequest(
@@ -107,7 +155,7 @@ export async function createProposalFromDiagnosticRequest(
       });
       if (!request) throw new Error("La solicitud ya no existe.");
       if (request.proposalId) return { proposalId: request.proposalId, reused: true };
-      if (["LOST", "ARCHIVED"].includes(request.status)) {
+      if (["LOST", "ARCHIVED", "SPAM"].includes(request.status)) {
         throw new Error("Recupera la solicitud antes de crear una propuesta.");
       }
 
@@ -164,7 +212,7 @@ export async function createProposalFromDiagnosticRequest(
           type: "PROPOSAL_CREATED"
         }
       });
-      await transaction.diagnosticRequest.update({
+      const linked = await transaction.diagnosticRequest.updateMany({
         data: {
           clientId: client.id,
           ownerId: admin.id,
@@ -172,8 +220,13 @@ export async function createProposalFromDiagnosticRequest(
           qualifiedAt: request.qualifiedAt ?? new Date(),
           status: "PROPOSAL"
         },
-        where: { id: request.id }
+        where: {
+          id: request.id,
+          status: { notIn: ["LOST", "ARCHIVED", "SPAM"] },
+          proposalId: null
+        }
       });
+      if (!linked.count) throw new Error("La solicitud cambió de estado durante la operación.");
       return { proposalId: proposal.id, reused: false };
     });
 

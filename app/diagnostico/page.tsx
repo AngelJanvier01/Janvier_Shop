@@ -3,6 +3,9 @@ import type { Metadata } from "next";
 import { ContactForm } from "@/components/marketing/contact-form";
 import { InformationPage } from "@/components/marketing/information-page";
 import { createPageMetadata } from "@/lib/seo";
+import { publicTurnstileConfiguration } from "@/lib/diagnostics/turnstile";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = createPageMetadata({
   description:
@@ -39,7 +42,7 @@ export default function DiagnosticPage() {
       title="Cuéntanos qué está fallando o qué quieres mejorar."
       titleSize="long"
     >
-      <ContactForm />
+      <ContactForm action="diagnostic" siteKey={publicTurnstileConfiguration()} />
     </InformationPage>
   );
 }

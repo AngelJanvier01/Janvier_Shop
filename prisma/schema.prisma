@@ -183,6 +183,8 @@ enum AdminAuditEventType {
   SPEI_PAYMENT_REJECTED
   CUSTOMER_DOCUMENT_DOWNLOADED
   SPEI_PROOF_DOWNLOADED
+  DIAGNOSTIC_SPAM_CLASSIFIED
+  DIAGNOSTIC_SPAM_RESTORED
 }
 
 enum NotificationDeliveryProvider {
@@ -450,12 +452,14 @@ enum DiagnosticRequestStatus {
   WON
   LOST
   ARCHIVED
+  SPAM
 }
 
 enum DiagnosticRequestSource {
   CONTACT_FORM
   ADMIN
   REFERRAL
+  DIAGNOSTIC_FORM
 }
 
 enum WebAnalyticsEventType {
@@ -1447,6 +1451,8 @@ model DiagnosticRequest {
   message            String                  @db.VarChar(6000)
   privateNotes       String?                 @db.VarChar(4000)
   requestFingerprint String?                 @db.Char(64)
+  intakeDigest       String?                 @db.Char(64)
+  spamReason         String?                 @db.VarChar(32)
   clientId           String?
   proposalId         String?                 @unique
   ownerId            String?
@@ -1463,6 +1469,7 @@ model DiagnosticRequest {
   @@index([status, updatedAt])
   @@index([email, createdAt])
   @@index([requestFingerprint, createdAt])
+  @@index([intakeDigest, createdAt])
   @@index([ownerId, status])
 }
 
