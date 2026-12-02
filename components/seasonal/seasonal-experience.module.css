@@ -1,0 +1,98 @@
+.snow {
+  position: fixed;
+  z-index: 2;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+  user-select: none;
+}
+
+.snow span {
+  position: absolute;
+  inset-block-start: -1.5rem;
+  inset-inline-start: var(--x);
+  opacity: var(--opacity);
+  font: 0.85rem var(--font-mono);
+  animation: drift var(--duration) linear var(--delay) infinite;
+}
+
+.dialog {
+  width: min(31rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: clamp(1rem, 4vw, 2.5rem);
+  border: 1px solid #91b8a3;
+  background: #17231e;
+  color: #d7eadd;
+  font-family: var(--font-mono);
+}
+
+.dialog::backdrop {
+  background: rgb(12 20 16 / 78%);
+}
+
+.dialog form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  margin-block-start: 1.3rem;
+}
+
+.dialog button {
+  padding: 0.55rem 0.85rem;
+  border: 1px solid currentColor;
+  background: #d7eadd;
+  color: #17231e;
+  font: inherit;
+}
+
+.tree {
+  overflow: hidden;
+  text-align: center;
+  font: clamp(0.8rem, 4vw, 1.3rem) / 1.05 var(--font-mono);
+  color: #a4dac2;
+}
+
+.tree span {
+  display: block;
+  animation: row-appear 90ms var(--delay) steps(1, end) both;
+}
+
+.tree span:first-child {
+  color: #f4c37c;
+}
+
+[data-paused="true"] .tree span,
+.snow[data-paused="true"] span {
+  animation-play-state: paused;
+}
+
+@keyframes row-appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes drift {
+  to {
+    transform: translate3d(-1.25rem, calc(100dvh + 3rem), 0);
+  }
+}
+
+@media (max-width: 45rem) {
+  .snow span:nth-child(even) {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .snow {
+    display: none;
+  }
+  .tree span {
+    animation: none;
+  }
+}

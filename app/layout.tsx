@@ -3,6 +3,8 @@ import { IBM_Plex_Mono, IBM_Plex_Sans, IBM_Plex_Sans_Condensed } from "next/font
 import type { ReactNode } from "react";
 
 import { ThemeBootstrap } from "@/components/ui/theme-bootstrap";
+import { SeasonalExperience } from "@/components/seasonal/seasonal-experience";
+import { seasonalConfig } from "@/lib/seasonal/config";
 import { WebAnalyticsTracker } from "@/components/analytics/web-analytics-tracker";
 import { ThirdPartyAnalytics } from "@/components/analytics/third-party-analytics";
 import {
@@ -128,6 +130,9 @@ export default function RootLayout({
           type="application/ld+json"
         />
         {children}
+        {seasonalConfig.mode !== "OFF" || process.env.NODE_ENV === "development" ? (
+          <SeasonalExperience config={seasonalConfig} />
+        ) : null}
         <WebAnalyticsTracker />
         <ThirdPartyAnalytics
           googleAnalyticsId={process.env.NEXT_PUBLIC_GOOGLE_ANALYTICS_ID}
