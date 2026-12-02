@@ -1,5 +1,9 @@
 # JANVIER V4 · Continuación de estabilidad y forense
 
+## Continuación desde `9cbaae8` · 2 de diciembre
+
+**A: BLOQUEADO PARA DESPLIEGUE. B: BLOQUEADO PARA ACTIVACIÓN.** El colector queda sin grupo Docker y bloqueado por `ExecCondition`: falta implementar y verificar el mediador de privilegio mínimo. Hay spool HTTP autenticado, recuperación idempotente, importación de estado legado y correlación conservadora de OOM con evidencia original; se ensayaron en PostgreSQL y Linux aislados. El laboratorio temporal no demuestra Docker, journal, permisos o recuperación en el host. Se hizo una consulta productiva exclusivamente de lectura para inventario de esquema y agregados; no se modificó producción. La verificación de rollback con datos reales y el binario anterior sigue pendiente. Resultados, requisitos y planes separados: [planes de release](JANVIER_V4_RELEASE_PLANS.md). Los apartados inferiores describen la fotografía anterior a esta continuación.
+
 **Veredicto vigente: PARTIALLY_IMPLEMENTED.** El circuito sintético conecta colector, spool autenticado, PostgreSQL, clasificación, incidente, recuperación, diagnóstico diferido, outbox y consulta administrativa. Persisten las limitaciones señaladas abajo; no se ha demostrado en Ubuntu ni está autorizado para instalarse.
 
 ## Entrega del 2 de diciembre de 2026

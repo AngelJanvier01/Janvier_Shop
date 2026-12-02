@@ -1,6 +1,6 @@
 # Forense de incidentes JANVIER V4
 
-**PARTIALLY_IMPLEMENTED / REQUIRES_HOST_SETUP / NOT_VERIFIED EN UBUNTU.** Se demostró un recorrido con datos sintéticos y PostgreSQL desechable; no se instaló ni activó en el servidor productivo. No es todavía una solución forense completa.
+**BLOCKED / REQUIRES_HOST_SETUP / NOT_VERIFIED EN HOST.** El servicio propuesto no tiene grupo Docker y está bloqueado por `ExecCondition=/usr/bin/false`: falta implementar y revisar el mediador privilegiado. La cola HTTP y la conciliación tienen pruebas aisladas, pero no se autoriza la activación. Véase [planes independientes](JANVIER_V4_RELEASE_PLANS.md).
 
 ## Arquitectura y seguridad
 
@@ -14,12 +14,12 @@ El monitor guarda incidentes y entregas separados de EmailOutbox. Para web agrup
 
 ## Limitaciones que impiden declarar el sprint cerrado
 
-- El servicio de ejemplo usa `SupplementaryGroups=docker systemd-journal`. **El grupo docker equivale a control root del host** y puede superar las restricciones de systemd. La unidad es una propuesta, no una justificación de acceso seguro: hace falta revisión de seguridad y, preferiblemente, una interfaz privilegiada estrecha antes de habilitarla. No se probó con `systemd-analyze` ni se instaló.
+- La unidad ya no usa el grupo Docker y está deliberadamente bloqueada. **El socket Docker equivale a control root del host**, incluso montado sólo localmente o en modo de archivo de lectura: el mediador todavía no existe. `systemd-analyze verify` pasó en un Ubuntu aislado, pero no se probó la unidad arrancando con Docker ni journal reales. No se instaló en producción.
 - No se ha probado Docker events, journal ni cgroup v2 reales en Ubuntu. Un contenedor puede desaparecer antes de inspeccionarlo; eventos rápidos entre muestras pueden perderse. Se marca cobertura degradada donde es posible, pero aún no se calcula toda la duración perdida después de un reinicio o disco lleno.
-- No hay spool para las comprobaciones HTTP cuando PostgreSQL está caído; la evidencia del host sí permanece en disco. El monitor y el correo no pueden avisar mientras la base o el proveedor estén fuera. Se necesita un monitor externo y un mecanismo independiente de emergencia.
-- La correlación y el informe todavía no reúnen todos los extractos autorizados, fuentes ausentes y métricas solicitadas. Una misma muerte puede producir evidencia de kernel y cgroup por separado: todavía no se deduplican esos dos registros como un único OOM físico. No hay clasificación completa de base, aplicación, túnel o fallo abrupto del host, ni correlación de PID entre múltiples registros, análisis completo de tendencias, ventanas de mantenimiento o resumen diario. `HOST_REBOOT` sólo observa un cambio de boot ID y no explica su causa.
+- El spool HTTP firma las observaciones y las publica antes del acceso a PostgreSQL; la transacción y el ID único permiten repetir tras una caída. Al llenarse conserva pendientes y un marcador firmado de cobertura perdida, sujeto a que el disco permita escribirlo. Un fallo total del disco puede impedir incluso ese marcador. La cola requiere un único worker, capacidad y acceso persistente; no puede avisar mientras la base o el correo estén fuera.
+- La correlación agrupa pruebas por servicio, ID exacto y ventana de 20 segundos, conserva los IDs originales y no cuenta como inequívocos los grupos ambiguos ni contadores históricos sin delta. Una pista Docker sola no confirma OOM. No demuestra que todos los OOM se hayan observado, ni correlaciona PIDs entre múltiples registros. `HOST_REBOOT` sólo observa un cambio de boot ID y no explica su causa.
 - El panel muestra los últimos 100 incidentes, filtro por estado, eventos estructurados, presión, entrega, revisión y descarga JSON para ADMIN/OWNER. No muestra una gráfica histórica ni disponibilidad calculada, y no hay paginación completa. Las notas libres deben revisarse: el filtro de patrones obvios no garantiza ausencia de datos sensibles.
-- `EmailOutbox` heredado conserva su historial, pero no se migraron sus incidentes antiguos ni se verificó la reconciliación de un incidente legado activo durante el cambio. Los avisos agotados o borrados del outbox requieren intervención; falta una política completa de reintento y canal alternativo. Las muestras se retienen 30 días; incidentes y evidencias no rutinarias aún necesitan política de archivo y eliminación.
+- `EmailOutbox` heredado conserva su historial; la transición crea un marcador idempotente por último evento legado y mantiene la entrega inicial en el outbox anterior. Se probó una alerta activa ficticia y su recuperación. Si la retención del outbox ya borró el último evento no puede reconstruirse el estado; son necesarias verificación y conciliación operativa. Los avisos agotados requieren intervención. Las muestras rutinarias se retienen 30 días; incidentes y evidencias no rutinarias aún necesitan política de archivo y eliminación.
 
 ## Preparación futura, sin ejecutar ahora
 

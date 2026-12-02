@@ -1,5 +1,7 @@
 # JANVIER V4 · Diagnóstico y activación
 
+Para esta continuación, seguir primero los [planes separados de release A y B](JANVIER_V4_RELEASE_PLANS.md): ambos permanecen bloqueados. La unidad forense está deliberadamente bloqueada y no se debe instalar ni habilitar.
+
 ## Ubuntu · P0 OPERATIVO / NOT_VERIFIED
 
 El 1 de diciembre de 2026 el kernel registró dos OOM del cgroup de `next-server`; el disparador del crecimiento sigue sin conocerse. El Compose de la rama declaraba antes 512 MiB para `web`, mientras el límite efectivo observado durante el incidente era 2 GiB. La diferencia no está explicada. Ahora el repositorio propone 4 GiB de RAM y 5 GiB combinados de RAM y swap: hasta 1 GiB adicional de swap, sujeto a la configuración efectiva del host. Es una mitigación, no una corrección de una posible fuga. No se ha aplicado. Véase [forense y límites](JANVIER_INCIDENT_FORENSICS.md) y [reporte de estabilidad](JANVIER_V4_STABILITY_REPORT.md).
