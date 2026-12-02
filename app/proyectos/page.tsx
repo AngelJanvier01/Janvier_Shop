@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = createPageMetadata({
   description:
-    "Proyectos de software, infraestructura y tecnología realizados por JANVIER con el nivel de detalle autorizado por cada cliente.",
+    "Cómo trabaja JANVIER en proyectos de software e infraestructura y qué documenta al publicar un caso autorizado.",
   path: "/proyectos",
   title: "Proyectos"
 });
@@ -25,14 +25,21 @@ export default async function ProjectsPage() {
     <InformationPage
       closing="¿Tienes un proyecto parecido? Hablemos."
       label="PROYECTOS / TRABAJO_SELECCIONADO"
-      lede="Una selección de proyectos de JANVIER. Cada caso muestra qué se necesitaba, qué hicimos y cuál fue el resultado."
+      lede={
+        projects.length
+          ? "Consulta los casos que podemos compartir. Cada uno describe la necesidad, nuestro trabajo y el resultado."
+          : "Aún no hay casos publicados. Así definimos el alcance, documentamos las decisiones y revisamos los resultados de cada proyecto."
+      }
       titleSize="medium"
       visualModule={{
         label: "CASOS / TRABAJO_AUTORIZADO",
         title: "NECESIDAD / TRABAJO / RESULTADO",
         stages: ["Problema", "Implementación", "Resultado"],
         signals: [
-          { label: "SELECCIÓN", value: "Proyectos publicados" },
+          {
+            label: "EN ESTA PÁGINA",
+            value: projects.length ? "Casos autorizados" : "Metodología"
+          },
           { label: "PRIVACIDAD", value: "Por cliente" }
         ]
       }}
@@ -43,15 +50,14 @@ export default async function ProjectsPage() {
         },
         {
           title: "Reserva por proyecto",
-          copy: "Sólo publicamos la información autorizada por el cliente. Algunos casos muestran la marca y otros se concentran en la parte técnica.",
-          items: ["ANÓNIMO", "PARCIAL", "AUTORIZADO", "PERSONALIZADO"]
+          copy: "Antes de publicar un caso acordamos con el cliente qué información se puede compartir y si aparecerá su nombre."
         },
         {
           title: "Información suficiente",
-          copy: "La página de cada proyecto reúne los datos necesarios para entender la necesidad, el trabajo y el resultado."
+          copy: "Al terminar el trabajo, revisamos con el cliente los resultados que se pueden comprobar y dejamos documentados los pendientes."
         }
       ]}
-      title="Proyectos y resultados."
+      title={projects.length ? "Proyectos y resultados." : "Cómo trabajamos."}
     >
       <PortfolioProjectList projects={projects} />
     </InformationPage>
