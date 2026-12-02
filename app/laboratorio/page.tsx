@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 
 import { InformationPage } from "@/components/marketing/information-page";
 import { createPageMetadata } from "@/lib/seo";
+import styles from "./laboratory.module.css";
 
 export const metadata: Metadata = createPageMetadata({
   description:
@@ -49,6 +51,17 @@ export default function LaboratoryPage() {
         }
       ]}
       title="Información técnica para comparar mejor."
-    />
+    >
+      <nav className={styles.content} aria-label="Explorar el laboratorio">
+        <div className={styles.collection}>
+          <Link href="/laboratorio/herramientas" className={styles.card}>
+            Herramientas técnicas
+          </Link>
+          <Link href="/laboratorio/experimentos" className={styles.card}>
+            Experimentos visuales
+          </Link>
+        </div>
+      </nav>
+    </InformationPage>
   );
 }

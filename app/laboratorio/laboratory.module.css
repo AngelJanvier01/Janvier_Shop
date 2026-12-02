@@ -1,0 +1,84 @@
+.content {
+  width: min(100% - 2rem, 68rem);
+  margin-inline: auto;
+  padding-block: var(--space-6);
+}
+
+.collection {
+  display: grid;
+  gap: var(--space-5);
+  margin-block: var(--space-6);
+}
+
+.card,
+.instrument {
+  border: 1px solid var(--color-border);
+  padding: clamp(1rem, 3vw, 2.5rem);
+  min-width: 0;
+}
+
+.card {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+
+.card:hover {
+  border-color: currentColor;
+}
+
+.instrument {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.inputs,
+.results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-4);
+}
+
+.inputs label {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.inputs select,
+.inputs input,
+.instrument button {
+  padding: 0.65rem 0.8rem;
+  max-width: 100%;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.results {
+  margin-block: var(--space-3);
+}
+
+.results dt {
+  font-family: var(--font-mono);
+  color: var(--color-text-muted);
+}
+
+.results dd {
+  margin: 0.35rem 0 0;
+  font-size: clamp(1.1rem, 2.4vw, 1.6rem);
+}
+
+.results small {
+  display: block;
+}
+
+.terminal {
+  overflow: hidden;
+  margin: 0;
+  padding: 1rem;
+  background: #151a17;
+  color: #bfe2cc;
+  font: clamp(0.55rem, 2vw, 1.2rem) / 1.1 var(--font-mono);
+  text-align: center;
+}
