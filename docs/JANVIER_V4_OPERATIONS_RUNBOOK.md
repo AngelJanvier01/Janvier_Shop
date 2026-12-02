@@ -2,7 +2,9 @@
 
 ## Ubuntu · P0 OPERATIVO / NOT_VERIFIED
 
-La causa de los reinicios sigue abierta. El Compose declara 512 MiB para `web`. Correlacionar hechos con la hora del incidente antes de atribuir el problema a memoria. Ejecutar después de que el propietario autorice acceso al host. Estos comandos sólo consultan.
+El 1 de diciembre de 2026 el kernel registró dos OOM del cgroup de `next-server`; el disparador del crecimiento sigue sin conocerse. El Compose de la rama declaraba antes 512 MiB para `web`, mientras el límite efectivo observado durante el incidente era 2 GiB. La diferencia no está explicada. Ahora el repositorio propone 4 GiB de RAM y 5 GiB combinados de RAM y swap: hasta 1 GiB adicional de swap, sujeto a la configuración efectiva del host. Es una mitigación, no una corrección de una posible fuga. No se ha aplicado. Véase [forense y límites](JANVIER_INCIDENT_FORENSICS.md) y [reporte de estabilidad](JANVIER_V4_STABILITY_REPORT.md).
+
+El monitor recuperado del servidor y los contratos de clasificación todavía requieren integración y validación. No desplegar esta rama como solución completa de monitorización. Antes de cualquier despliegue futuro autorizado: conciliar el checkout modificado de Ubuntu, conservar la imagen y configuración efectivas, inventariar la migración del monitor y validar en staging. Estos comandos sólo consultan.
 
 Desde el checkout desplegado, usar el archivo Compose y entorno con los que se inició el proyecto. Conservar la hora aproximada del incidente y recopilar una ventana de diez minutos a cada lado. Revisar y redactar logs en el host antes de compartirlos.
 

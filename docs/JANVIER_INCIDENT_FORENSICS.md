@@ -1,0 +1,31 @@
+# Forense de incidentes JANVIER V4
+
+**PARTIALLY_IMPLEMENTED.** Este documento separa el monitor existente y funciones puras probadas del sistema forense todavía pendiente. No existe un recolector host-side instalado ni conectado y no se inicia otro monitor.
+
+## Evidencia e interpretación
+
+El 1 de diciembre de 2026 a las 16:09:02 y 16:09:55, hora de Ciudad de México, se registró que el kernel terminó `next-server` por OOM del cgroup de `janvier-v2-web-1`. Durante el incidente se observó un límite de RAM de 2 GiB y aproximadamente 1 GiB de swap del contenedor, código 137 y un 502 público. El origen del crecimiento de memoria no está identificado. Los hechos se basan en la evidencia del incidente facilitada para esta tarea; no se recopilaron ni almacenaron sus logs privados aquí.
+
+El Compose versionado anterior declaraba 512 MiB para web; ahora declara `mem_limit: 4g` y `memswap_limit: 5g`. El segundo representa RAM **más** swap, no 5 GiB de swap. Docker Compose 5.6.0 se observó en Ubuntu y la validación sintáctica local de Compose 5.3.0 pasó. Deben verificarse los límites efectivos y soporte de swap del kernel después de un despliegue autorizado. [Referencia de Compose](https://docs.docker.com/reference/compose-file/services/#memswap_limit).
+
+## Código existente y contratos nuevos
+
+El monitor real comprueba URL interna y pública y estados de SICODD, imágenes y correo, por defecto cada 60 segundos y como mínimo cada 30. Usa PostgreSQL y `EmailOutbox`; el worker de correo hace la entrega. Las claves `operations-monitor:*` reflejan eventos previos, no un expediente persistente. El conjunto de incidencias se calcula antes de sincronizarlo; si una consulta a PostgreSQL falla, el ciclo falla, incluso si una comprobación web falló. No hay vía independiente de PostgreSQL o correo. El consumo reportado de 203 MiB no se midió durante este trabajo; no se justificó aumentar su límite de 256 MiB.
+
+`classifyIncident` acepta eventos estructurados de un **colector confiable** y confirma OOM solamente con servicio, ID exacto del contenedor y ventana temporal coincidentes. No valida origen ni autentica un colector; esas garantías son responsabilidad de la integración futura. HTTP 502 o exit 137 solos no prueban OOM. Local sano y público fallido generan una hipótesis de túnel/edge, no una causa definitiva. Sin datos, UNKNOWN. `evaluateMemoryPressure` requiere tres muestras consecutivas; entradas 75 % y 90 %, recuperación a menos de 70 % y 85 %, respectivamente. Muestras ausentes no equivalen a cero y cortan la secuencia. Ambas funciones son puras, no están conectadas, no persisten información ni notifican.
+
+## Trabajo pendiente para integrar de manera segura
+
+1. Crear almacenamiento de incidentes con ID persistente y transiciones transaccionales e idempotentes; migrar o reconciliar las claves históricas del outbox sin alterar su significado. Tratar varias instancias y la limpieza del outbox. Persistir cobertura, trabajos de diagnóstico y estado de entrega; no confundir encolado con enviado.
+2. Diseñar un recolector host-side con operaciones fijas y mínimo privilegio, sin socket Docker en la web ni API pública. Capturar eventos incrementalmente con escritura atómica, cuota y retención; marcar explícitamente desconexiones y recreaciones. Docker events no garantiza reconstruir eventos perdidos. Establecer permisos, cifrado en reposo, claves externas y rotación antes de activarlo. La carpeta privada debe estar fuera del webroot y del contexto Docker.
+3. Recoger sólo campos estructurados permitidos y minimizar datos. Los logs crudos pueden contener secretos; no se garantiza privacidad mediante regex. Definir redactores, revisión, permisos y límites antes de conservar extractos o enviar resúmenes. Registrar hash SHA-256 y referencia al original sin publicar el original.
+4. Conectar muestras reales y clasificadores con identidad de contenedor y reloj UTC. Conservar antes/durante/después, cobertura y datos no disponibles. Distinguir pico, tendencia y presión sostenida; no afirmar fuga por crecimiento. La recuperación debe iniciar un trabajo independiente con ventanas configurables de 5 min antes y 3 min después, sin retrasar la alerta de recuperación. No hay estas funciones todavía.
+5. Integrar alertas idempotentes, cooldown, escalamiento y reintentos duraderos con el outbox existente. Diseñar una salida segura ante caída de DB y correo, sin afirmar entrega. Probar correos con transporte ficticio, no con destinatarios reales.
+6. Añadir historial, detalle, descarga, revisión y notas sólo para ADMIN/OWNER mediante autorización en servidor, auditoría y CSRF. Actualmente no existe panel forense en esta rama. No ofrecer comandos ni reinicios desde la interfaz.
+7. Probar fallos de colector, caídas de DB/correo, reinicios/recreaciones, recuperación parcial, retención, concurrencia, control de acceso y secretos sintéticos en un entorno aislado. Ejecutar pruebas E2E autorizadas y revisar migraciones y rollback con datos de prueba antes de desplegar.
+
+## Ubuntu y despliegue futuro
+
+El 2 de diciembre se observó `/var/log/journal`, `Storage=auto` comentado y `journalctl --list-boots` devolvió arranques anteriores; esto demuestra disponibilidad histórica observada, no una garantía de retención futura. No se cambió journald. Definir tamaño, retención, permisos y cifrado en revisión separada. No se instaló unidad systemd ni se cambiaron permisos o configuraciones del host.
+
+Antes de un despliegue explícitamente autorizado, respaldar y probar restauración, identificar Compose y overlays reales, imagen anterior, migraciones ya aplicadas y todos los cambios locales Ubuntu. No copiar archivos sobre el checkout productivo. Validar staging con versión exacta y límites efectivos vía inspección Docker/cgroup, health local y público, y muestra de correo ficticia. Después de desplegar, observar estabilidad y crecimiento con cobertura; 4 GiB no corrige la causa. Rollback requiere recuperar imagen y configuración anteriores, preservar volúmenes/outbox y comprobar compatibilidad de datos y enum con la aplicación previa; no revertir enums destructivamente. Si la versión previa no entiende el enum, preparar una versión intermedia compatible.
