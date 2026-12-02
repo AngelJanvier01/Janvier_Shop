@@ -8,6 +8,7 @@ import styles from "./page.module.css";
 
 export const metadata = {
   title: "Cuenta comercial",
+  robots: { index: false, follow: false, noarchive: true },
   description:
     "Solicita una cuenta comercial JANVIER para consultar precios, cotizaciones y disponibilidad."
 };
