@@ -1,6 +1,10 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { database } from "@/lib/database";
-import { persistHostEvidence, recordWebRecovery } from "@/lib/monitoring/forensic-store";
+import {
+  persistHostEvidence,
+  recordWebFailure,
+  recordWebRecovery
+} from "@/lib/monitoring/forensic-store";
 import type { HostEvidence } from "@/lib/monitoring/host-spool";
 import {
   completeForensicDiagnoses,
@@ -202,6 +206,31 @@ describe.skipIf(!isolated)("forensic incidents in disposable PostgreSQL", () => 
       ).not.toBeNull();
     } finally {
       await database.forensicEvent.deleteMany({ where: { id: { in: [memory, oom] } } });
+    }
+  });
+
+  it("stores HTTP failures without treating 502 as OOM", async () => {
+    let incidentId: string | undefined;
+    try {
+      await recordWebFailure(true, false, new Date("2026-12-01T22:09:00Z"), 200, 502);
+      const incident = await database.forensicIncident.findFirstOrThrow({
+        where: { service: "web", recoveredAt: null },
+        include: { events: true }
+      });
+      incidentId = incident.id;
+      expect(incident.diagnosis).toBe("TUNNEL_OR_EDGE_FAILURE");
+      expect(incident.certainty).toBe("PROBABLE");
+      expect(incident.events[0].payload).toMatchObject({ publicStatus: 502 });
+      await recordWebFailure(false, false, new Date("2026-12-01T22:09:30Z"), 503, 502);
+      expect(
+        (await database.forensicIncident.findUniqueOrThrow({ where: { id: incidentId } }))
+          .diagnosis
+      ).toBe("UNKNOWN_CAUSE");
+    } finally {
+      if (incidentId) {
+        await database.forensicEvent.deleteMany({ where: { incidentId } });
+        await database.forensicIncident.delete({ where: { id: incidentId } });
+      }
     }
   });
 });
