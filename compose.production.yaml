@@ -258,6 +258,30 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,noexec,size=32m
 
+  operations-monitor:
+    build:
+      <<: *janvier_app_build
+      target: operations
+    command: npm run monitor:worker
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      <<: *janvier_runtime_core
+      ALERT_RECIPIENTS: ${ALERT_RECIPIENTS:-}
+      APP_URL: ${APP_URL:-${NEXT_PUBLIC_SITE_URL}}
+      JANVIER_OPERATIONS_STORAGE_SCOPE: database-only
+      MAIL_ENABLED: ${MAIL_ENABLED:-false}
+      MONITOR_INTERNAL_HEALTH_URL: http://web:3001/api/health
+      MONITOR_PUBLIC_HEALTH_URL: ${APP_URL:-${NEXT_PUBLIC_SITE_URL}}/api/health
+      OPERATIONS_MONITOR_INTERVAL_SECONDS: ${OPERATIONS_MONITOR_INTERVAL_SECONDS:-60}
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: "0.25"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m
+
   customer-document-storage-init:
     image: alpine:3.22
     command:

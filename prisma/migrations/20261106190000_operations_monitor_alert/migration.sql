@@ -1,0 +1,1 @@
+ALTER TYPE "EmailNotificationKind" ADD VALUE 'ADMIN_OPERATIONS_ALERT';
