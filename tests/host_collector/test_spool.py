@@ -1,4 +1,7 @@
 import json
+import base64
+import hashlib
+import hmac
 import os
 import tempfile
 import time
@@ -14,7 +17,7 @@ class SpoolTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.root = Path(self.directory.name) / "spool"
-        self.spool = Spool(self.root, max_records=2, max_bytes=4096)
+        self.spool = Spool(self.root, b"test-key-" * 4, max_records=2, max_bytes=4096)
         self.record = {"kind": "OOM", "source": "CGROUP", "service": "web",
                        "containerId": "a" * 64, "observedAt": "2026-12-01T22:09:02Z"}
 
@@ -23,8 +26,9 @@ class SpoolTests(unittest.TestCase):
 
     def test_durable_deduplicated_and_minimized(self):
         ident = self.spool.put(self.record)
-        self.assertEqual(ident, Spool(self.root).put(self.record))
-        data = json.loads((self.spool.events / (ident + ".json")).read_text())
+        self.assertEqual(ident, Spool(self.root, b"test-key-" * 4).put(self.record))
+        envelope = json.loads((self.spool.events / (ident + ".json")).read_text())
+        data = json.loads(base64.b64decode(envelope["payload"]))
         self.assertEqual(data, self.record)
         self.assertEqual(len(list(self.spool.events.glob("*.json"))), 1)
         with self.assertRaises(ValueError):
@@ -35,7 +39,8 @@ class SpoolTests(unittest.TestCase):
         self.spool.put({**self.record, "observedAt": "2026-12-01T22:09:55Z"})
         with self.assertRaises(BufferError):
             self.spool.put({**self.record, "observedAt": "2026-12-01T22:10:00Z"})
-        (self.spool.acks / (first + ".ack")).write_text("")
+        signature = hmac.new(b"test-key-" * 4, ("ack:" + first).encode(), hashlib.sha256).hexdigest()
+        (self.spool.acks / (first + ".ack")).write_text(signature)
         self.assertEqual(self.spool.prune_acknowledged(time.time() + 1), 1)
         self.assertEqual(len(list(self.spool.events.glob("*.json"))), 1)
 

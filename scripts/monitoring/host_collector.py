@@ -138,16 +138,17 @@ def ingest_docker_event(spool, event, inspect_fn=inspect):
         return
     record = {"kind": kinds[action], "source": "DOCKER", "service": info["service"],
               "containerId": ident, "observedAt": event_timestamp(event.get("timeNano"))}
-    if action == "die" and type(info.get("exitCode")) is int and info["exitCode"] >= 0:
-        record["exitCode"] = info["exitCode"]
+    if action == "die":
+        exit_value = event.get("Actor", {}).get("Attributes", {}).get("exitCode", "")
+        if isinstance(exit_value, str) and exit_value.isdecimal():
+            record["exitCode"] = int(exit_value)
     spool.put(record)
 
 
 def watch_docker_events(spool):
     while True:
         try:
-            spool.put({"kind": "COVERAGE_GAP", "source": "COLLECTOR", "service": "host",
-                       "observedAt": utc_now()})
+            spool.note_gap()
             with subprocess.Popen(
                 [DOCKER, "events", "--filter", "type=container", "--filter",
                  "label=com.docker.compose.project=" + PROJECT, "--format", "{{json .}}"],
@@ -160,20 +161,75 @@ def watch_docker_events(spool):
                     try:
                         ingest_docker_event(spool, json.loads(line))
                     except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, BufferError):
+                        spool.note_gap()
                         print("docker-event-unavailable", flush=True)
         except (OSError, BufferError):
+            spool.note_gap()
             print("docker-event-stream-unavailable", flush=True)
         time.sleep(5)
 
 
+def ingest_kernel_event(spool, journal, inspect_fn=inspect):
+    message = journal.get("MESSAGE")
+    micros = journal.get("__REALTIME_TIMESTAMP")
+    if not isinstance(message, str) or "oom-kill:" not in message or not isinstance(micros, str) or not micros.isdecimal():
+        return
+    match = re.search(r"(?:docker-|docker/)([a-f0-9]{64})(?:\.scope)?(?:[,/\s]|$)", message)
+    pid = re.search(r"(?:^|[,\s])pid=(\d+)(?:[,\s]|$)", message)
+    if not match or not pid:
+        return
+    info = inspect_fn(match.group(1))
+    if info["project"] != PROJECT or info["service"] not in SERVICES or info["id"] != match.group(1):
+        return
+    timestamp = datetime.fromtimestamp(int(micros) / 1_000_000, timezone.utc).isoformat(
+        timespec="milliseconds"
+    ).replace("+00:00", "Z")
+    spool.put({"kind": "OOM", "source": "KERNEL", "service": info["service"],
+               "containerId": info["id"], "pid": int(pid.group(1)), "observedAt": timestamp})
+
+
+def watch_kernel(spool):
+    while True:
+        try:
+            spool.note_gap()
+            with subprocess.Popen(
+                ["/usr/bin/journalctl", "--dmesg", "--follow", "--no-pager", "--output=json"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            ) as process:
+                assert process.stdout is not None
+                while line := process.stdout.readline(16385):
+                    if len(line) > 16384 or not line.endswith("\n"):
+                        continue
+                    try:
+                        ingest_kernel_event(spool, json.loads(line))
+                    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, BufferError):
+                        spool.note_gap()
+                        print("kernel-event-unavailable", flush=True)
+        except (OSError, BufferError):
+            print("kernel-stream-unavailable", flush=True)
+        time.sleep(5)
+
+
 def run():
-    spool = Spool(os.environ.get("JANVIER_FORENSIC_SPOOL", "/var/lib/janvier-forensics"))
+    key_file = Path("/etc/janvier-forensics/collector.key")
+    if key_file.is_symlink() or not key_file.is_file() or key_file.stat().st_mode & 0o077:
+        raise PermissionError("collector key must be a private regular file")
+    key = key_file.read_bytes()
+    spool = Spool(os.environ.get("JANVIER_FORENSIC_SPOOL", "/var/lib/janvier-forensics"), key)
     previous = {}
+    next_prune = 0.0
     # Initial baseline is not an OOM event. A restart or unavailable source is a coverage gap.
     threading.Thread(target=watch_docker_events, args=(spool,), daemon=True).start()
+    threading.Thread(target=watch_kernel, args=(spool,), daemon=True).start()
     while True:
         timestamp = utc_now()
         try:
+            if time.monotonic() >= next_prune:
+                # PostgreSQL already committed these records; keep a short replay
+                # buffer while never deleting unacknowledged files for space.
+                spool.prune_acknowledged(time.time() - 600)
+                next_prune = time.monotonic() + 60
+            spool.flush_gap()
             spool.put({"kind": "HOST", "source": "HOST", "service": "host",
                        "observedAt": timestamp, **host_memory()})
             for ident in read_container_ids():
@@ -183,6 +239,10 @@ def run():
                 except (OSError, ValueError, subprocess.SubprocessError):
                     continue
         except (OSError, ValueError, subprocess.SubprocessError, BufferError):
+            try:
+                spool.note_gap()
+            except OSError:
+                pass
             # Raw exception text can contain sensitive host details. No false success is logged.
             print("collector-cycle-failed", flush=True)
         time.sleep(15)

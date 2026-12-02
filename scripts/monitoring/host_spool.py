@@ -1,6 +1,8 @@
 """Private bounded spool. Records contain only schema-validated operational fields."""
 import hashlib
+import hmac
 import json
+import base64
 import os
 import stat
 import tempfile
@@ -10,7 +12,7 @@ from pathlib import Path
 
 SERVICES = frozenset(("web", "database", "operations-monitor", "email-worker"))
 KINDS = frozenset(("OOM", "OOM_HINT", "CONTAINER_DIE", "CONTAINER_START", "MEMORY", "HOST", "COVERAGE_GAP"))
-SOURCES = frozenset(("CGROUP", "DOCKER", "HOST", "COLLECTOR"))
+SOURCES = frozenset(("CGROUP", "KERNEL", "DOCKER", "HOST", "COLLECTOR"))
 KEYS = frozenset(("kind", "source", "service", "containerId", "observedAt", "pid",
                   "exitCode", "memoryCurrent", "memoryPeak", "memoryLimit", "swapCurrent",
                   "oomKillCount", "hostMemoryTotal", "hostMemoryAvailable", "hostSwapTotal",
@@ -71,7 +73,10 @@ def atomic_file(directory, destination, content):
 
 
 class Spool:
-    def __init__(self, root, max_records=4096, max_bytes=16 * 1024 * 1024):
+    def __init__(self, root, key, max_records=4096, max_bytes=16 * 1024 * 1024):
+        if not isinstance(key, bytes) or len(key) < 32:
+            raise ValueError("a collector key of at least 32 bytes is required")
+        self.key = key
         self.root = Path(root)
         if not self.root.is_absolute() or self.root.is_symlink():
             raise ValueError("spool must be an absolute, non-symlink path")
@@ -93,6 +98,28 @@ class Spool:
         self.max_records = max_records
         self.max_bytes = max_bytes
         self.lock = threading.Lock()
+        self.gap_lock = threading.Lock()
+
+    def note_gap(self):
+        with self.gap_lock:
+            path = self.root / "coverage-gap.pending"
+            if path.is_symlink():
+                raise ValueError("invalid gap marker")
+            if not path.exists():
+                atomic_file(self.root, path, utc_now().encode("ascii"))
+
+    def flush_gap(self):
+        with self.gap_lock:
+            path = self.root / "coverage-gap.pending"
+            if not path.exists():
+                return
+            if path.is_symlink() or path.stat().st_size > 40:
+                raise ValueError("invalid gap marker")
+            start = path.read_text(encoding="ascii")
+            end = utc_now()
+            self.put({"kind": "COVERAGE_GAP", "source": "COLLECTOR", "service": "host",
+                      "observedAt": end, "coverageStart": start, "coverageEnd": end})
+            path.unlink()
 
     def put(self, record):
         with self.lock:
@@ -101,13 +128,16 @@ class Spool:
     def _put(self, record):
         payload = canonical(record)
         identifier = hashlib.sha256(payload).hexdigest()
+        signature = hmac.new(self.key, payload, hashlib.sha256).hexdigest()
+        envelope = json.dumps({"id": identifier, "payload": base64.b64encode(payload).decode("ascii"),
+                               "signature": signature}, separators=(",", ":")).encode()
         target = self.events / (identifier + ".json")
         if target.is_file():
             return identifier
         files = list(self.events.glob("*.json"))
-        if len(files) >= self.max_records or sum(p.stat().st_size for p in files) + len(payload) > self.max_bytes:
+        if len(files) >= self.max_records or sum(p.stat().st_size for p in files) + len(envelope) > self.max_bytes:
             raise BufferError("spool full; unacknowledged evidence retained")
-        atomic_file(self.events, target, payload)
+        atomic_file(self.events, target, envelope)
         return identifier
 
     def prune_acknowledged(self, before_timestamp):
@@ -118,6 +148,12 @@ class Spool:
                 continue
             event = self.events / (ident + ".json")
             if ack.is_symlink() or not ack.is_file() or ack.stat().st_mtime >= before_timestamp:
+                continue
+            expected = hmac.new(self.key, ("ack:" + ident).encode(), hashlib.sha256).hexdigest()
+            try:
+                if not hmac.compare_digest(ack.read_text(encoding="ascii"), expected):
+                    continue
+            except (OSError, UnicodeError):
                 continue
             if event.is_file() and not event.is_symlink():
                 event.unlink()

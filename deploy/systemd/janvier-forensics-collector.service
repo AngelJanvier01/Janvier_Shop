@@ -8,7 +8,7 @@ Type=simple
 User=janvier-forensics
 Group=janvier-forensics
 # Docker group grants root-equivalent host access; security review is mandatory.
-SupplementaryGroups=docker
+SupplementaryGroups=docker systemd-journal
 WorkingDirectory=/opt/janvier-forensics
 Environment=JANVIER_FORENSIC_SPOOL=/var/lib/janvier-forensics
 ExecStart=/usr/bin/python3 /opt/janvier-forensics/host_collector.py
