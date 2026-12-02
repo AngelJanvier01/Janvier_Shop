@@ -283,6 +283,16 @@ export default async function PaymentsControlPage({ searchParams }: PaymentsPage
                       rows={3}
                     />
                   </label>
+                  <label>
+                    <span>MENSAJE VISIBLE AL CLIENTE (OPCIONAL)</span>
+                    <textarea
+                      defaultValue={payment.customerMessage ?? ""}
+                      maxLength={1000}
+                      name="customerMessage"
+                      placeholder="Instrucciones que el cliente puede ver en el pedido."
+                      rows={2}
+                    />
+                  </label>
                   <button type="submit">GUARDAR CONCILIACIÓN</button>
                 </form>
               ) : null}

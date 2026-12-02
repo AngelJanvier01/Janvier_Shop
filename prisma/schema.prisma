@@ -1251,7 +1251,9 @@ model CommercePayment {
   chargedBackAt        DateTime?
   lastWebhookAt        DateTime?
   reviewedById         String?
+  /// Internal audit note. Never select this field on customer-facing endpoints.
   reviewNotes          String?                 @db.VarChar(2000)
+  customerMessage      String?                 @db.VarChar(1000)
   createdAt            DateTime                @default(now())
   updatedAt            DateTime                @updatedAt
 

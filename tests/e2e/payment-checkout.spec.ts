@@ -50,7 +50,7 @@ test("renders the safe checkout for the active Mercado Pago configuration", asyn
     select: { id: true }
   });
   const reference = `PED-QA-PAY-${suffix}`;
-  await database.commerceOrder.create({
+  const order = await database.commerceOrder.create({
     data: {
       accountId: account.id,
       confirmedAt: new Date(),
@@ -66,6 +66,49 @@ test("renders the safe checkout for the active Mercado Pago configuration", asyn
       reference,
       requestedById: account.users[0]!.id,
       status: "CONFIRMED"
+    }
+  });
+  const bank = await database.commerceSpeiBankAccount.create({
+    data: {
+      alias: `Banco sintético ${suffix}`,
+      bankName: "Banco de pruebas",
+      beneficiary: "Titular ficticio",
+      isActive: false
+    }
+  });
+  const quote = await database.commerceSpeiQuote.create({
+    data: {
+      accountId: account.id,
+      bankAccountId: bank.id,
+      bankAccountSnapshot: { bankName: "Banco de pruebas" },
+      customerCompanyName: account.companyName,
+      customerContactName: account.contactName,
+      customerEmail: `qa-payment-${suffix}@example.test`,
+      discountAmount: 0,
+      discountPercentage: 0,
+      expiresAt: new Date(Date.now() + 3600_000),
+      orderId: order.id,
+      reference: `SPEI-QA-${suffix}`,
+      sellerName: "Vendedor ficticio",
+      status: "PAYMENT_REPORTED",
+      subtotal: 3000,
+      total: 3000,
+      totalBeforeDiscount: 3000
+    }
+  });
+  const internalNote = `INTERNAL_ONLY_${suffix}`;
+  const publicMessage = `CUSTOMER_VISIBLE_${suffix}`;
+  const payment = await database.commercePayment.create({
+    data: {
+      accountId: account.id,
+      amount: 3000,
+      externalReference: `PAY-QA-${suffix}`,
+      idempotencyKey: `IDEM-QA-${suffix}`,
+      orderId: order.id,
+      provider: "SPEI",
+      reviewNotes: internalNote,
+      speiQuoteId: quote.id,
+      status: "PENDING"
     }
   });
   const session = await createCustomerSession(account.users[0]!.id);
@@ -118,16 +161,34 @@ test("renders the safe checkout for the active Mercado Pago configuration", asyn
       await expect(mercadoPagoMethod.getByText(/pasarela/u)).toBeVisible();
     }
     await expect(page.getByText("$3,000.00").first()).toBeVisible();
+    expect(await response?.text()).not.toContain(internalNote);
+    await expect(page.getByText(internalNote)).toHaveCount(0);
+
+    await database.commercePayment.update({
+      data: { customerMessage: publicMessage },
+      where: { id: payment.id }
+    });
+    const rsc = await context.request.get(
+      `/suministro/pagos/${encodeURIComponent(reference)}`,
+      { headers: { RSC: "1" } }
+    );
+    expect(rsc.headers()["content-type"]).toContain("text/x-component");
+    const flight = await rsc.text();
+    expect(flight).not.toContain(internalNote);
+    expect(flight).toContain(publicMessage);
     expect(consoleErrors).toEqual([]);
 
     await page.setViewportSize({ height: 844, width: 390 });
     await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByText(publicMessage, { exact: false })).toBeVisible();
+    await expect(page.getByText(internalNote)).toHaveCount(0);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth)
     ).toBeLessThanOrEqual(390);
   } finally {
     await context.close();
     await database.customerAccount.delete({ where: { id: account.id } });
+    await database.commerceSpeiBankAccount.delete({ where: { id: bank.id } });
     await database.product.delete({ where: { id: product.id } });
   }
 });

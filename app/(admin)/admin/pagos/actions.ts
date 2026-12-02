@@ -12,6 +12,7 @@ import { database } from "@/lib/database";
 
 const paymentReviewInput = z.object({
   action: z.enum(["CONFIRM", "REJECT", "REQUEST_REVIEW", "CANCEL"]),
+  customerMessage: z.string().trim().max(1000).optional(),
   notes: z.string().trim().max(2000),
   paymentId: z.string().cuid()
 });
@@ -54,6 +55,7 @@ export async function reviewSpeiPayment(formData: FormData) {
     throw new Error("No tienes permiso para conciliar transferencias.");
   const parsed = paymentReviewInput.safeParse({
     action: formData.get("action"),
+    customerMessage: formData.get("customerMessage") ?? undefined,
     notes: formData.get("notes") ?? "",
     paymentId: formData.get("paymentId")
   });
@@ -69,6 +71,10 @@ export async function reviewSpeiPayment(formData: FormData) {
     });
     if (!payment?.speiQuote) throw new Error("El pago SPEI ya no está disponible.");
     await lockCommerceOrder(transaction, payment.order.id);
+    const customerMessage =
+      parsed.data.customerMessage === undefined
+        ? undefined
+        : parsed.data.customerMessage || null;
     const now = new Date();
     if (parsed.data.action === "CONFIRM") {
       const anotherApproved = await transaction.commercePayment.findFirst({
@@ -81,6 +87,7 @@ export async function reviewSpeiPayment(formData: FormData) {
         await transaction.commercePayment.update({
           data: {
             approvedAt: now,
+            customerMessage,
             reviewNotes: parsed.data.notes || null,
             reviewedById: admin.id,
             status: "APPROVED"
@@ -110,6 +117,7 @@ export async function reviewSpeiPayment(formData: FormData) {
         throw new Error("Un pago confirmado requiere proceso de reembolso, no rechazo.");
       await transaction.commercePayment.update({
         data: {
+          customerMessage,
           rejectedAt: now,
           reviewNotes: parsed.data.notes || "Comprobante rechazado.",
           reviewedById: admin.id,
@@ -135,6 +143,7 @@ export async function reviewSpeiPayment(formData: FormData) {
         throw new Error("Un pago confirmado no puede cancelarse.");
       await transaction.commercePayment.update({
         data: {
+          customerMessage,
           reviewNotes: parsed.data.notes || "Cotización cancelada por operación.",
           reviewedById: admin.id,
           status: "CANCELLED"
@@ -149,6 +158,7 @@ export async function reviewSpeiPayment(formData: FormData) {
       if (payment.status === "APPROVED") throw new Error("El pago ya fue confirmado.");
       await transaction.commercePayment.update({
         data: {
+          customerMessage,
           reviewNotes: parsed.data.notes || null,
           reviewedById: admin.id,
           status: "PENDING"

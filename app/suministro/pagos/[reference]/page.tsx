@@ -88,7 +88,7 @@ export default async function CustomerPaymentPage({
         },
         speiQuotes: {
           include: {
-            payment: { select: { reviewNotes: true, status: true } },
+            payment: { select: { customerMessage: true } },
             proofs: {
               select: { id: true, originalFileName: true },
               orderBy: { createdAt: "desc" }
@@ -176,6 +176,12 @@ export default async function CustomerPaymentPage({
             <strong>{total === null ? "A VALIDAR" : formatMxn(total)}</strong>
           </div>
         </section>
+
+        {quote?.payment?.customerMessage ? (
+          <p className={styles.reviewNotice}>
+            Mensaje de JANVIER: {quote.payment.customerMessage}
+          </p>
+        ) : null}
 
         {!paymentReady ? (
           <section className={styles.blocked}>
@@ -302,11 +308,6 @@ export default async function CustomerPaymentPage({
                     <p className={styles.reviewNotice}>
                       RECIBIMOS TU AVISO. LA TRANSFERENCIA SIGUE PENDIENTE DE
                       CONCILIACIÓN; NO SE CONFIRMA AUTOMÁTICAMENTE.
-                    </p>
-                  ) : null}
-                  {quote.payment?.reviewNotes ? (
-                    <p className={styles.reviewNotice}>
-                      OPERACIÓN: {quote.payment.reviewNotes}
                     </p>
                   ) : null}
                   {quote.proofs.length ? (
