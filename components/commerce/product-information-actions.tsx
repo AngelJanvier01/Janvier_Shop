@@ -16,7 +16,7 @@ type ProductInformationActionsProps = {
 };
 
 type ActionKind = "email" | "documentation";
-type RequestState = "error" | "idle" | "login" | "sending" | "sent";
+type RequestState = "error" | "idle" | "sending" | "sent";
 
 const actionCopy: Record<
   ActionKind,
@@ -59,31 +59,6 @@ export function ProductInformationActions({
     setRequestState("sending");
     setMessage("");
     try {
-      const accountCheck = await fetch(
-        `/api/catalog/products/${encodeURIComponent(slug)}/access-check`,
-        {
-          body: JSON.stringify({ email }),
-          headers: { "content-type": "application/json" },
-          method: "POST"
-        }
-      );
-      const accountPayload = (await accountCheck.json().catch(() => null)) as {
-        error?: string;
-        status?: "GUEST" | "LOGIN_REQUIRED" | "SIGNED_IN";
-      } | null;
-      if (!accountCheck.ok) {
-        setRequestState("error");
-        setMessage(
-          accountPayload?.error ?? "No pudimos validar tu correo. Intenta de nuevo."
-        );
-        return;
-      }
-      if (accountPayload?.status === "LOGIN_REQUIRED") {
-        setRequestState("login");
-        setMessage("Ya tienes una cuenta JANVIER. Inicia sesión para continuar.");
-        return;
-      }
-
       const endpoint =
         action === "email"
           ? `/api/catalog/products/${encodeURIComponent(slug)}/email`
@@ -94,15 +69,9 @@ export function ProductInformationActions({
         method: "POST"
       });
       const payload = (await response.json().catch(() => null)) as {
-        code?: "LOGIN_REQUIRED";
         error?: string;
         message?: string;
       } | null;
-      if (payload?.code === "LOGIN_REQUIRED") {
-        setRequestState("login");
-        setMessage("Ya tienes una cuenta JANVIER. Inicia sesión para continuar.");
-        return;
-      }
       if (!response.ok) {
         setRequestState("error");
         setMessage(
@@ -177,12 +146,12 @@ export function ProductInformationActions({
         </button>
       </form>
       <p className={styles.guestNote}>
-        Si ya tienes cuenta, inicia sesión para guardar la solicitud en tu historial.
+        Inicia sesión para consultar tus precios y cotizaciones.
       </p>
-      {requestState === "login" ? (
+      {!defaultEmail ? (
         <Link
           className={styles.loginLink}
-          href={`/suministro/acceso?email=${encodeURIComponent(email)}&next=${encodeURIComponent(
+          href={`/suministro/acceso?next=${encodeURIComponent(
             `/suministro/catalogo/${slug}`
           )}`}
         >
