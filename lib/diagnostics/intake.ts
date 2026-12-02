@@ -6,6 +6,22 @@ import { queueAdminEmail } from "@/lib/notifications/outbox";
 
 const hour = 60 * 60 * 1000;
 
+export async function lockDiagnosticIdentity(
+  transaction: Prisma.TransactionClient,
+  email: string,
+  bucket: "inbox" | "spam",
+  fingerprint?: string | null
+) {
+  const prefix = "diagnostics:" + bucket + ":";
+  const keys = [
+    prefix + "email:" + email,
+    ...(fingerprint ? [prefix + "address:" + fingerprint] : [])
+  ].sort();
+  for (const key of keys) {
+    await transaction.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 113))`;
+  }
+}
+
 export async function queueDiagnosticAlert(
   transaction: Prisma.TransactionClient,
   request: {
@@ -55,15 +71,8 @@ export async function recordDiagnosticRequest(
   const addressSince = new Date(Date.now() - hour);
   const status = honeypot ? "SPAM" : "NEW";
   const bucket = honeypot ? "spam" : "inbox";
-  const keys = [
-    "diagnostics:" + bucket + ":email:" + input.email,
-    ...(fingerprint ? ["diagnostics:" + bucket + ":address:" + fingerprint] : [])
-  ].sort();
-
   return database.$transaction(async (transaction) => {
-    for (const key of keys) {
-      await transaction.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 113))`;
-    }
+    await lockDiagnosticIdentity(transaction, input.email, bucket, fingerprint);
     const statusFilter: Prisma.DiagnosticRequestWhereInput = honeypot
       ? { status: "SPAM" }
       : { status: { not: "SPAM" } };
@@ -73,21 +82,20 @@ export async function recordDiagnosticRequest(
     });
     if (duplicate) return "accepted";
 
-    const [fromEmail, fromAddress] = await Promise.all([
-      transaction.diagnosticRequest.count({
-        where: { ...statusFilter, email: input.email, createdAt: { gte: emailSince } }
-      }),
-      fingerprint
-        ? transaction.diagnosticRequest.count({
-            where: {
-              ...statusFilter,
-              requestFingerprint: fingerprint,
-              createdAt: { gte: addressSince }
-            }
-          })
-        : Promise.resolve(0)
-    ]);
-    if (fromEmail >= 3 || fromAddress >= 3) return "limited";
+    const fromEmail = await transaction.diagnosticRequest.count({
+      where: { ...statusFilter, email: input.email, createdAt: { gte: emailSince } }
+    });
+    if (fromEmail >= 3) return "limited";
+    if (fingerprint) {
+      const fromAddress = await transaction.diagnosticRequest.count({
+        where: {
+          ...statusFilter,
+          requestFingerprint: fingerprint,
+          createdAt: { gte: addressSince }
+        }
+      });
+      if (fromAddress >= 3) return "limited";
+    }
 
     const { website: _website, ...request } = input;
     void _website;

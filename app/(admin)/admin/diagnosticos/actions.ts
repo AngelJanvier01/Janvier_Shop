@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { requireCurrentAdmin, requireSettingsAdmin } from "@/lib/auth/current-admin";
 import { database } from "@/lib/database";
-import { queueDiagnosticAlert } from "@/lib/diagnostics/intake";
+import { lockDiagnosticIdentity, queueDiagnosticAlert } from "@/lib/diagnostics/intake";
 
 const diagnosticStatuses = [
   "NEW",
@@ -103,6 +103,23 @@ export async function setDiagnosticQuarantine(
   const { admin } = await requireSettingsAdmin();
   try {
     const changed = await database.$transaction(async (transaction) => {
+      const request = await transaction.diagnosticRequest.findUnique({
+        where: { id: requestId }
+      });
+      if (!request) return "missing";
+      await lockDiagnosticIdentity(transaction, request.email, "inbox");
+      if (restore && request.intakeDigest) {
+        const duplicate = await transaction.diagnosticRequest.findFirst({
+          select: { id: true },
+          where: {
+            id: { not: requestId },
+            intakeDigest: request.intakeDigest,
+            status: { not: "SPAM" },
+            createdAt: { gte: new Date(Date.now() - 24 * 60 * 60_000) }
+          }
+        });
+        if (duplicate) return "duplicate";
+      }
       const result = await transaction.diagnosticRequest.updateMany({
         where: {
           id: requestId,
@@ -114,7 +131,7 @@ export async function setDiagnosticQuarantine(
           spamReason: restore ? null : "MANUAL"
         }
       });
-      if (!result.count) return false;
+      if (!result.count) return "missing";
       await transaction.adminAuditEvent.create({
         data: {
           userId: admin.id,
@@ -122,15 +139,36 @@ export async function setDiagnosticQuarantine(
           metadata: { diagnosticRequestId: requestId }
         }
       });
+      const alerts = {
+        kind: "DIAGNOSTIC_REQUEST_RECEIVED" as const,
+        dedupeKey: { startsWith: "diagnostic-request:" + requestId + ":" }
+      };
       if (restore) {
-        const request = await transaction.diagnosticRequest.findUniqueOrThrow({
-          where: { id: requestId }
+        await transaction.emailOutbox.updateMany({
+          where: { ...alerts, status: "DEAD", lastErrorCode: "DIAGNOSTIC_QUARANTINE" },
+          data: {
+            status: "PENDING",
+            nextAttemptAt: new Date(),
+            lastErrorCode: null,
+            failedAt: null
+          }
         });
         await queueDiagnosticAlert(transaction, request);
+      } else {
+        await transaction.emailOutbox.updateMany({
+          where: { ...alerts, status: { in: ["PENDING", "RETRY"] } },
+          data: {
+            status: "DEAD",
+            lastErrorCode: "DIAGNOSTIC_QUARANTINE",
+            failedAt: new Date()
+          }
+        });
       }
-      return true;
+      return "ok";
     });
-    if (!changed)
+    if (changed === "duplicate")
+      return { error: "Esta solicitud ya está registrada en la bandeja de entrada." };
+    if (changed !== "ok")
       return { error: "La solicitud cambió de estado o ya tiene una propuesta." };
   } catch {
     return { error: "No pudimos guardar el cambio en la carpeta SPAM." };
@@ -226,7 +264,8 @@ export async function createProposalFromDiagnosticRequest(
           proposalId: null
         }
       });
-      if (!linked.count) throw new Error("La solicitud cambió de estado durante la operación.");
+      if (!linked.count)
+        throw new Error("La solicitud cambió de estado durante la operación.");
       return { proposalId: proposal.id, reused: false };
     });
 

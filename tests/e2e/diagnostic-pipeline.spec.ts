@@ -11,6 +11,57 @@ const enabled = process.env.DIAGNOSTIC_E2E === "1";
 test.describe("Diagnostic request pipeline", () => {
   test.skip(!enabled, "Requiere PostgreSQL local y DIAGNOSTIC_E2E=1.");
 
+  test("restaura una solicitud de la cuarentena con auditoría", async ({ browser }) => {
+    const admin = await database.adminUser.findFirstOrThrow({
+      select: { id: true },
+      where: { isActive: true, role: { in: ["ADMIN", "OWNER"] } }
+    });
+    const spam = await database.diagnosticRequest.create({
+      data: {
+        contactName: "Cuarentena de prueba",
+        email: "spam-" + randomBytes(5).toString("hex") + "@example.test",
+        message: "Mensaje sintético para restaurar la solicitud.",
+        service: "Software y automatización",
+        spamReason: "HONEYPOT",
+        status: "SPAM"
+      }
+    });
+    const session = await createAdminSession(admin.id);
+    const context = await browser.newContext();
+    await context.addCookies([
+      {
+        domain: new URL(process.env.PLAYWRIGHT_BASE_URL ?? "http://127.0.0.1:3001")
+          .hostname,
+        name: adminSessionCookieName,
+        path: "/",
+        value: session.token
+      }
+    ]);
+    const page = await context.newPage();
+    const card = page.getByTestId("diagnostic-request-" + spam.id);
+    try {
+      await page.goto("/admin/diagnosticos");
+      await expect(card).toHaveCount(0);
+      await page.getByRole("link", { name: "Revisar carpeta SPAM" }).click();
+      await expect(card).toContainText("Detección automática");
+      await card.getByRole("button", { name: "Restaurar solicitud" }).click();
+      await expect(card).toHaveCount(0);
+      await page.getByRole("link", { name: "Volver a solicitudes" }).click();
+      await expect(card).toBeVisible();
+      const event = await database.adminAuditEvent.findFirst({
+        where: {
+          type: "DIAGNOSTIC_SPAM_RESTORED",
+          userId: admin.id,
+          metadata: { path: ["diagnosticRequestId"], equals: spam.id }
+        }
+      });
+      expect(event).toBeTruthy();
+    } finally {
+      await context.close();
+      await database.diagnosticRequest.deleteMany({ where: { id: spam.id } });
+    }
+  });
+
   test("califica una solicitud y crea un borrador vinculado", async ({ browser }) => {
     const suffix = randomBytes(5).toString("hex");
     const email = `diagnostic-${suffix}@example.test`;
