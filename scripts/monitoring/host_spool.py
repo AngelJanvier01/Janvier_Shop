@@ -15,7 +15,7 @@ KINDS = frozenset(("OOM", "OOM_HINT", "CONTAINER_DIE", "CONTAINER_START", "MEMOR
 SOURCES = frozenset(("CGROUP", "KERNEL", "DOCKER", "HOST", "COLLECTOR"))
 KEYS = frozenset(("kind", "source", "service", "containerId", "observedAt", "pid",
                   "exitCode", "memoryCurrent", "memoryPeak", "memoryLimit", "swapCurrent",
-                  "oomKillCount", "hostMemoryTotal", "hostMemoryAvailable", "hostSwapTotal",
+                  "oomKillCount", "oomKillDelta", "hostMemoryTotal", "hostMemoryAvailable", "hostSwapTotal",
                   "hostSwapFree", "hostUptimeSeconds", "coverageStart", "coverageEnd", "bootId"))
 NUMERIC = KEYS - frozenset(("kind", "source", "service", "containerId", "observedAt",
                             "coverageStart", "coverageEnd", "bootId"))

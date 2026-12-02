@@ -34,6 +34,7 @@ const evidenceSchema = z
     memoryLimit: nonnegative.optional(),
     swapCurrent: nonnegative.optional(),
     oomKillCount: nonnegative.optional(),
+    oomKillDelta: nonnegative.optional(),
     hostMemoryTotal: nonnegative.optional(),
     hostMemoryAvailable: nonnegative.optional(),
     hostSwapTotal: nonnegative.optional(),

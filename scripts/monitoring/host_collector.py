@@ -91,7 +91,8 @@ def sample_container(spool, info, previous, timestamp, proc_root=PROC, cgroup_ro
     count = measurement["oomKillCount"]
     if count is not None and previous is not None and count > previous:
         spool.put({"kind": "OOM", "source": "CGROUP", "service": service,
-                   "containerId": ident, "observedAt": timestamp, "oomKillCount": count})
+                   "containerId": ident, "observedAt": timestamp, "oomKillCount": count,
+                   "oomKillDelta": count - previous})
     return count
 
 

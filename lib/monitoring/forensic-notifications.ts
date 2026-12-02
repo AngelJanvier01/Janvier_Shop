@@ -2,6 +2,7 @@ import { EmailNotificationKind } from "@/app/generated/prisma/client";
 import { database } from "@/lib/database";
 import { getEmailConfiguration } from "@/lib/notifications/config";
 import { queueAdminEmail } from "@/lib/notifications/outbox";
+import { correlateOomEvidence } from "./oom-correlation";
 
 const titles: Record<string, string> = {
   INITIAL: "Servicio con incidencia",
@@ -34,6 +35,15 @@ export async function queueForensicDeliveries(limit = 20) {
         orderBy: { observedAt: "desc" },
         take: 200
       });
+      const oomEvidence = await tx.forensicEvent.findMany({
+        where: { incidentId: item.id, kind: { in: ["OOM", "OOM_HINT"] } },
+        select: { id: true, kind: true, source: true, service: true, containerId: true,
+          observedAt: true, payload: true },
+        take: 2001
+      });
+      const oomGroups = oomEvidence.length <= 2000 ? correlateOomEvidence(oomEvidence) : null;
+      const confirmedOoms = oomGroups?.filter((group) => group.confirmed && !group.ambiguous).length;
+      const unresolvedOoms = oomGroups?.filter((group) => group.ambiguous).length;
       const memory = evidence.find((event) => event.kind === "MEMORY")?.payload;
       const measured =
         memory && typeof memory === "object" && !Array.isArray(memory)
@@ -65,6 +75,9 @@ export async function queueForensicDeliveries(limit = 20) {
             },
             { label: "Diagnóstico", value: item.diagnosis },
             { label: "Certeza", value: item.certainty },
+            { label: "OOM correlacionados", value: oomGroups
+              ? `${confirmedOoms} inequívocos; ${unresolvedOoms} grupos ambiguos`
+              : "No disponible: evidencia excede el límite de correlación" },
             { label: "Memoria observada", value: bytes(measured?.memoryCurrent) },
             { label: "Límite de memoria", value: bytes(measured?.memoryLimit) },
             {
