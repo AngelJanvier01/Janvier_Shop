@@ -12,6 +12,7 @@ describe.skipIf(!isolated)("legacy monitor transition", () => {
     const legacyId = "fixture-legacy-active";
     const marker = createHash("sha256").update(`legacy-web-transition:v1:web-public:${legacyId}`).digest("hex");
     let incidentId: string | undefined;
+    let nextIncidentId: string | undefined;
     try {
       await database.emailOutbox.create({ data: { id: legacyId, kind: "ADMIN_OPERATIONS_ALERT", status: "PENDING",
         recipient: "fixture@example.test", subject: "Ficticio", html: "", text: "",
@@ -27,12 +28,25 @@ describe.skipIf(!isolated)("legacy monitor transition", () => {
       await reconcileLegacyWebIncident();
       expect(await database.forensicIncident.count({ where: { service: "web", recoveredAt: null } })).toBe(0);
       expect(await database.forensicDelivery.count({ where: { incidentId, kind: "RECOVERY" } })).toBe(1);
+      await database.emailOutbox.create({ data: { id: "fixture-legacy-next", kind: "ADMIN_OPERATIONS_ALERT", status: "PENDING",
+        recipient: "fixture@example.test", subject: "Ficticio", html: "", text: "",
+        dedupeKey: "operations-monitor:web-public:alert:next:recipient",
+        createdAt: new Date("2026-12-01T23:00:00Z") } });
+      await reconcileLegacyWebIncident();
+      const next = await database.forensicIncident.findFirstOrThrow({ where: { service: "web", recoveredAt: null } });
+      nextIncidentId = next.id;
+      expect(nextIncidentId).not.toBe(incidentId);
+      expect(await database.forensicDelivery.count({ where: { incidentId: nextIncidentId, kind: "INITIAL" } })).toBe(0);
     } finally {
       if (incidentId) {
         await database.forensicEvent.deleteMany({ where: { incidentId } });
         await database.forensicIncident.delete({ where: { id: incidentId } });
       }
-      await database.emailOutbox.deleteMany({ where: { id: legacyId } });
+      if (nextIncidentId) {
+        await database.forensicEvent.deleteMany({ where: { incidentId: nextIncidentId } });
+        await database.forensicIncident.delete({ where: { id: nextIncidentId } });
+      }
+      await database.emailOutbox.deleteMany({ where: { id: { in: [legacyId, "fixture-legacy-next"] } } });
     }
   });
 });

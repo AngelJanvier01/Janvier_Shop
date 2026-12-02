@@ -8,7 +8,7 @@ export async function pruneForensicSamples(now: Date, days = 30) {
   return database.$executeRaw`
     DELETE FROM "ForensicEvent" WHERE "id" IN (
       SELECT "id" FROM "ForensicEvent"
-      WHERE ("kind" IN ('MEMORY', 'HOST') OR ("kind" = 'WEB_PROBE' AND "incidentId" IS NULL)) AND "observedAt" < ${cutoff}
+      WHERE "kind" IN ('MEMORY', 'HOST', 'WEB_PROBE') AND "observedAt" < ${cutoff}
       ORDER BY "observedAt" ASC LIMIT 5000
     )
   `;

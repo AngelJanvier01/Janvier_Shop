@@ -54,7 +54,7 @@ try {
         if (spool.invalid) console.error(JSON.stringify({ component: "operations-monitor", outcome: "invalid-evidence", count: spool.invalid }));
         allowForensicRecovery = spool.invalid === 0 && spool.pending === 0;
         await consumeHttpSpool(httpRoot, key, (id, value) =>
-          persistHttpObservation(id, value, allowForensicRecovery), persistHttpCoverageGap);
+          persistHttpObservation(id, value, allowForensicRecovery), persistHttpCoverageGap, observation?.observedAt);
         if (!observation) continue;
       }
       const result = await synchronizeOperationsMonitor(new Date(), { observation });

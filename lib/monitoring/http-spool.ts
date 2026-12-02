@@ -71,7 +71,8 @@ export async function appendHttpObservation(root: string, key: Buffer, value: Ht
 /** Remove an authenticated item only after the transaction commits. */
 export async function consumeHttpSpool(root: string, key: Buffer,
   persist: (id: string, value: HttpObservation) => Promise<void>,
-  persistGap?: (id: string, start: string, end: string) => Promise<void>) {
+  persistGap?: (id: string, start: string, end: string) => Promise<void>,
+  coverageResumedAt?: string) {
   if (key.length < 32) throw new Error("Invalid spool key");
   await directory(root);
   const names = (await readdir(root)).filter((name) => filename.test(name));
@@ -100,7 +101,7 @@ export async function consumeHttpSpool(root: string, key: Buffer,
     await unlink(join(root, item.name));
     await syncDirectory(root);
   }
-  if (persistGap) {
+  if (persistGap && coverageResumedAt) {
     const gap = join(root, "coverage-gap.pending");
     try {
       const stat = await lstat(gap);
@@ -112,7 +113,8 @@ export async function consumeHttpSpool(root: string, key: Buffer,
       const expected = createHmac("sha256", key).update("http-gap:" + marker.start).digest();
       if (!timingSafeEqual(expected, Buffer.from(marker.signature, "hex"))) throw new Error("HTTP gap authentication failed");
       const start = marker.start;
-      const end = new Date().toISOString();
+      const end = z.string().datetime().parse(coverageResumedAt);
+      if (Date.parse(end) < Date.parse(start)) throw new Error("Invalid HTTP gap interval");
       const id = createHash("sha256").update("http-gap:" + start).digest("hex");
       await persistGap(id, start, end);
       await unlink(gap);

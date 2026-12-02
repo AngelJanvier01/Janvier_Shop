@@ -45,10 +45,14 @@ describe("durable HTTP observations", () => {
       await appendHttpObservation(root, key, failed, 1);
       await expect(appendHttpObservation(root, key, recovered, 1)).rejects.toThrow("coverage lost");
       expect(await readdir(root)).toContain("coverage-gap.pending");
-      await expect(consumeHttpSpool(root, key, async () => {}, async () => { throw Error("database down"); })).rejects.toThrow();
+      const resumedAt = "2026-12-01T22:11:03.000Z";
+      await consumeHttpSpool(root, key, async () => {}, async () => { throw Error("must wait for capture"); });
+      expect(await readdir(root)).toContain("coverage-gap.pending");
+      await appendHttpObservation(root, key, { ...recovered, observedAt: resumedAt });
+      await expect(consumeHttpSpool(root, key, async () => {}, async () => { throw Error("database down"); }, resumedAt)).rejects.toThrow();
       expect(await readdir(root)).toContain("coverage-gap.pending");
       const gaps: string[] = [];
-      await consumeHttpSpool(root, key, async () => {}, async (_id, start) => { gaps.push(start); });
+      await consumeHttpSpool(root, key, async () => {}, async (_id, start) => { gaps.push(start); }, resumedAt);
       expect(gaps).toEqual([recovered.observedAt]);
       expect(await readdir(root)).not.toContain("coverage-gap.pending");
     } finally { await rm(root, { recursive: true, force: true }); }
