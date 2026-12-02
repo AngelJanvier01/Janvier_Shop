@@ -4,7 +4,7 @@ import { getEmailConfiguration } from "@/lib/notifications/config";
 import { queueAdminEmail } from "@/lib/notifications/outbox";
 
 import { probeHttpHealth } from "./health-probe";
-import { recordWebFailure, recordWebRecovery } from "./forensic-store";
+import type { HttpObservation } from "./http-spool";
 
 type Incident = {
   actionUrl?: string;
@@ -250,31 +250,19 @@ async function synchronizeIncident(
 
 export async function synchronizeOperationsMonitor(
   now = new Date(),
-  options: { allowForensicRecovery?: boolean } = {}
+  options: { observation?: HttpObservation } = {}
 ) {
   const configuration = getEmailConfiguration();
   const internalUrl = configuredUrl("MONITOR_INTERNAL_HEALTH_URL");
   const publicUrl = configuredUrl("MONITOR_PUBLIC_HEALTH_URL");
   const [internal, publicResult, databaseResults] = await Promise.all([
-    webIncident("web-internal", "interno", internalUrl, configuration.appUrl),
-    webIncident("web-public", "público", publicUrl, configuration.appUrl),
+    options.observation ? Promise.resolve({ incident: null, healthy: options.observation.localHealthy, status: options.observation.localStatus }) : webIncident("web-internal", "interno", internalUrl, configuration.appUrl),
+    options.observation ? Promise.resolve({ incident: null, healthy: options.observation.publicHealthy, status: options.observation.publicStatus }) : webIncident("web-public", "público", publicUrl, configuration.appUrl),
     databaseIncidents(now, configuration.appUrl)
   ]);
   if (internal.incident) databaseResults.set(internal.incident.key, internal.incident);
   if (publicResult.incident)
     databaseResults.set(publicResult.incident.key, publicResult.incident);
-
-  if (process.env.JANVIER_FORENSICS_ENABLED === "true") {
-    await recordWebFailure(
-      internal.healthy,
-      publicResult.healthy,
-      now,
-      internal.status,
-      publicResult.status
-    );
-    if (options.allowForensicRecovery)
-      await recordWebRecovery(internal.healthy, publicResult.healthy, now);
-  }
 
   let queued = 0;
   for (const key of monitorKeys) {
@@ -289,4 +277,14 @@ export async function synchronizeOperationsMonitor(
     queued += result.queued;
   }
   return { active: databaseResults.size, queued };
+}
+
+/** Probe independently from every database query. */
+export async function observeWebHealth(now = new Date()): Promise<HttpObservation> {
+  const [local, external] = await Promise.all([
+    webIncident("web-internal", "interno", configuredUrl("MONITOR_INTERNAL_HEALTH_URL")),
+    webIncident("web-public", "público", configuredUrl("MONITOR_PUBLIC_HEALTH_URL"))
+  ]);
+  return { observedAt: now.toISOString(), localHealthy: local.healthy,
+    publicHealthy: external.healthy, localStatus: local.status, publicStatus: external.status };
 }
