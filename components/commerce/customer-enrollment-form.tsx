@@ -47,6 +47,7 @@ export function CustomerEnrollmentForm() {
   const [values, setValues] = useState(initialValues);
   const [website, setWebsite] = useState("");
   const formOpenedAt = useRef<number | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
     formOpenedAt.current = Date.now();
@@ -60,11 +61,15 @@ export function CustomerEnrollmentForm() {
   function showStep(nextStep: number) {
     setStep(Math.max(0, Math.min(nextStep, steps.length - 1)));
     window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        document.querySelector(`.${styles.form}`)?.scrollIntoView({
-          behavior: "smooth",
-          block: "start"
-        });
+      const legend = formRef.current?.querySelector<HTMLElement>(
+        "fieldset:not([hidden]) legend"
+      );
+      legend?.focus({ preventScroll: true });
+      legend?.scrollIntoView({
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "instant"
+          : "smooth",
+        block: "start"
       });
     });
   }
@@ -132,7 +137,7 @@ export function CustomerEnrollmentForm() {
   }
 
   return (
-    <form className={styles.form} onSubmit={submit}>
+    <form className={styles.form} onSubmit={submit} ref={formRef}>
       <label aria-hidden="true" className={styles.honeypot}>
         <span>SITIO WEB</span>
         <input
@@ -154,7 +159,7 @@ export function CustomerEnrollmentForm() {
       </div>
 
       <fieldset className={styles.step} hidden={step !== 0}>
-        <legend>01 / HABLEMOS DE TU OPERACIÓN.</legend>
+        <legend tabIndex={-1}>01 / HABLEMOS DE TU OPERACIÓN.</legend>
         <p>
           Usaremos estos datos para validar tu cuenta y contactarte sobre la solicitud.
         </p>
@@ -204,7 +209,7 @@ export function CustomerEnrollmentForm() {
       </fieldset>
 
       <fieldset className={styles.step} hidden={step !== 1}>
-        <legend>02 / CUÉNTANOS SOBRE TU COMPRA.</legend>
+        <legend tabIndex={-1}>02 / CUÉNTANOS SOBRE TU COMPRA.</legend>
         <p>Así podremos darte la atención y las condiciones adecuadas.</p>
         <label className={styles.individualChoice}>
           <input
@@ -326,7 +331,7 @@ export function CustomerEnrollmentForm() {
       </fieldset>
 
       <fieldset className={styles.step} hidden={step !== 2}>
-        <legend>03 / CUÉNTANOS QUÉ NECESITAS.</legend>
+        <legend tabIndex={-1}>03 / CUÉNTANOS QUÉ NECESITAS.</legend>
         <p>Agrega una nota breve para entender mejor lo que buscas.</p>
         <label>
           <span>PROYECTO, EQUIPO O FRECUENCIA / OPCIONAL</span>

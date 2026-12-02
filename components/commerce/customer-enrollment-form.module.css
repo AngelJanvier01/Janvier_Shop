@@ -92,11 +92,12 @@
 
 .step legend {
   color: var(--color-text);
+  scroll-margin-top: 7rem;
 }
 
 .step > p {
   max-width: 46ch;
-  margin: calc(var(--space-3) * -1) 0 0;
+  margin: var(--space-2) 0 0;
   color: var(--color-text-muted);
   font-size: 0.875rem;
   line-height: 1.55;
