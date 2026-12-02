@@ -1,0 +1,102 @@
+.page {
+  width: min(100%, 72rem);
+  padding: clamp(1.5rem, 5vw, 4rem);
+}
+
+.kicker {
+  color: var(--color-text-soft);
+  font: 0.75rem var(--font-mono);
+  letter-spacing: 0.08em;
+}
+
+.page h1 {
+  margin: 1rem 0;
+  font-family: var(--font-display);
+  font-size: clamp(2.5rem, 6vw, 4.5rem);
+  font-weight: 500;
+  line-height: 1;
+}
+
+.page > p:not(.kicker) {
+  max-width: 55rem;
+  line-height: 1.5;
+}
+
+.incidentList {
+  display: grid;
+  gap: 0.8rem;
+  margin-top: 2rem;
+}
+
+.filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  margin-top: 1.5rem;
+}
+
+.filter select,
+.filter button {
+  padding: 0.6rem;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  font: inherit;
+}
+
+.incident {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid currentColor;
+  overflow-wrap: anywhere;
+}
+
+.incident summary {
+  cursor: pointer;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.incident ul {
+  padding-left: 1.4rem;
+}
+
+.review {
+  display: grid;
+  gap: 0.65rem;
+  margin-top: 1.5rem;
+}
+
+.review label {
+  display: grid;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+
+.review textarea {
+  width: 100%;
+  min-height: 6rem;
+  padding: 0.75rem;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  font: inherit;
+}
+
+.review p {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.review button {
+  justify-self: start;
+  max-width: 100%;
+  padding: 0.75rem 1rem;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  cursor: pointer;
+  font: inherit;
+}
